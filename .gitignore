@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+**/settings.json
+**/*secret*
+**/*token*
+**/*credential*
+*.log
+logs/
+artifacts/private/
+__pycache__/
+*.py[cod]
+/.devkit/
+*.tmp

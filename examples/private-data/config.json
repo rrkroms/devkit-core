@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "project": {
+    "id": "private-research",
+    "name": "Private Research"
+  },
+  "engine": {
+    "mode": "vendored",
+    "version": "0.1.0"
+  },
+  "workspace": {
+    "kind": "plain",
+    "root": ".",
+    "create": true
+  },
+  "repositories": [],
+  "instructions": {
+    "profile": ".devkit/profile/AGENTS.md",
+    "context": ".devkit/private/context/CONTEXT.md"
+  },
+  "privateData": {
+    "docs": {
+      "source": ".devkit/private/docs",
+      "target": "docs/private",
+      "required": false
+    },
+    "datasets": [
+      {
+        "source": "D:/datasets/research",
+        "target": ".devkit/mounts/research",
+        "access": "read",
+        "required": false
+      }
+    ],
+    "secrets": [
+      "OPENAI_API_KEY",
+      "DATABASE_URL"
+    ]
+  },
+  "tools": {
+    "opencode": true,
+    "openclaude": false
+  }
+}

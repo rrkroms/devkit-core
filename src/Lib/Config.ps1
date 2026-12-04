@@ -1,0 +1,227 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function New-DevKitDefaultConfig {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectId,
+        [Parameter(Mandatory = $true)][string]$ProjectName,
+        [ValidateSet('plain', 'multi-repo', 'superproject', 'mixed')][string]$WorkspaceKind = 'plain',
+        [ValidateSet('vendored', 'global')][string]$EngineMode = 'vendored',
+        [string]$EngineVersion = '0.1.0',
+        [bool]$OpenCode = $true,
+        [bool]$OpenClaude = $false
+    )
+
+    return [pscustomobject]@{
+        schemaVersion = 1
+        project       = [pscustomobject]@{
+            id   = $ProjectId
+            name = $ProjectName
+        }
+        engine        = [pscustomobject]@{
+            mode    = $EngineMode
+            version = $EngineVersion
+        }
+        workspace     = [pscustomobject]@{
+            kind   = $WorkspaceKind
+            root   = '.'
+            create = $true
+        }
+        repositories  = @()
+        instructions  = [pscustomobject]@{
+            profile = '.devkit/profile/AGENTS.md'
+            context = '.devkit/profile/CONTEXT.md'
+        }
+        privateData   = [pscustomobject]@{
+            docs     = $null
+            datasets = @()
+            secrets  = @()
+        }
+        tools         = [pscustomobject]@{
+            opencode  = $OpenCode
+            openclaude = $OpenClaude
+        }
+    }
+}
+
+function Test-DevKitConfig {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Config,
+        [string]$ConfigPath = '<config>'
+    )
+
+    $SchemaVersion = Get-DevKitProperty -Object $Config -Name 'schemaVersion'
+    if ($null -eq $SchemaVersion -or [int]$SchemaVersion -ne 1) {
+        throw "Config '$ConfigPath' has unsupported schemaVersion '$SchemaVersion'. Expected 1."
+    }
+
+    $Project = Get-DevKitProperty -Object $Config -Name 'project'
+    $ProjectId = [string](Get-DevKitProperty -Object $Project -Name 'id' -Default '')
+    if ([string]::IsNullOrWhiteSpace($ProjectId)) {
+        throw "Config '$ConfigPath' is missing project.id."
+    }
+    if ($ProjectId -notmatch '^[a-z0-9][a-z0-9-]*$') {
+        throw "Config '$ConfigPath' has invalid project.id '$ProjectId'. Use lowercase kebab-case."
+    }
+    $ProjectName = [string](Get-DevKitProperty -Object $Project -Name 'name' -Default '')
+    if ([string]::IsNullOrWhiteSpace($ProjectName)) {
+        throw "Config '$ConfigPath' is missing project.name."
+    }
+
+    $Engine = Get-DevKitProperty -Object $Config -Name 'engine'
+    $EngineMode = [string](Get-DevKitProperty -Object $Engine -Name 'mode' -Default 'vendored')
+    if ($EngineMode -notin @('vendored', 'global')) {
+        throw "Config '$ConfigPath' has invalid engine.mode '$EngineMode'. Use 'vendored' or 'global'."
+    }
+    $EngineVersion = [string](Get-DevKitProperty -Object $Engine -Name 'version' -Default '')
+    if ([string]::IsNullOrWhiteSpace($EngineVersion)) {
+        throw "Config '$ConfigPath' is missing engine.version."
+    }
+
+    $Workspace = Get-DevKitProperty -Object $Config -Name 'workspace'
+    $WorkspaceKind = [string](Get-DevKitProperty -Object $Workspace -Name 'kind' -Default 'plain')
+    if ($WorkspaceKind -notin @('plain', 'multi-repo', 'superproject', 'mixed')) {
+        throw "Config '$ConfigPath' has invalid workspace.kind '$WorkspaceKind'."
+    }
+    $WorkspaceRoot = [string](Get-DevKitProperty -Object $Workspace -Name 'root' -Default '.')
+    if ([string]::IsNullOrWhiteSpace($WorkspaceRoot)) {
+        throw "Config '$ConfigPath' has an empty workspace.root."
+    }
+
+    $Repositories = @(Get-DevKitProperty -Object $Config -Name 'repositories' -Default @())
+    $SeenRepositoryIds = @{}
+    $SeenRepositoryPaths = @{}
+    foreach ($Repository in $Repositories) {
+        $RepositoryId = [string](Get-DevKitProperty -Object $Repository -Name 'id' -Default '')
+        if ([string]::IsNullOrWhiteSpace($RepositoryId)) {
+            throw "Config '$ConfigPath' contains a repository without an id."
+        }
+        if ($RepositoryId -notmatch '^[a-z0-9][a-z0-9-]*$') {
+            throw "Config '$ConfigPath' has invalid repository id '$RepositoryId'. Use lowercase kebab-case."
+        }
+        if ($SeenRepositoryIds.ContainsKey($RepositoryId)) {
+            throw "Config '$ConfigPath' contains duplicate repository id '$RepositoryId'."
+        }
+        $SeenRepositoryIds[$RepositoryId] = $true
+
+        $RepositoryPath = [string](Get-DevKitProperty -Object $Repository -Name 'path' -Default '')
+        if ([string]::IsNullOrWhiteSpace($RepositoryPath)) {
+            throw "Config '$ConfigPath' repository '$RepositoryId' is missing path."
+        }
+        if ($SeenRepositoryPaths.ContainsKey($RepositoryPath.ToLowerInvariant())) {
+            throw "Config '$ConfigPath' contains duplicate repository path '$RepositoryPath'."
+        }
+        $SeenRepositoryPaths[$RepositoryPath.ToLowerInvariant()] = $true
+
+        $RepositoryKind = [string](Get-DevKitProperty -Object $Repository -Name 'kind' -Default 'directory')
+        if ($RepositoryKind -notin @('submodule', 'git', 'directory')) {
+            throw "Config '$ConfigPath' repository '$RepositoryId' has invalid kind '$RepositoryKind'."
+        }
+    }
+
+    $Instructions = Get-DevKitProperty -Object $Config -Name 'instructions'
+    $ProfilePath = [string](Get-DevKitProperty -Object $Instructions -Name 'profile' -Default '.devkit/profile/AGENTS.md')
+    if ([string]::IsNullOrWhiteSpace($ProfilePath)) {
+        throw "Config '$ConfigPath' has an empty instructions.profile."
+    }
+    $ContextPath = [string](Get-DevKitProperty -Object $Instructions -Name 'context' -Default '.devkit/profile/CONTEXT.md')
+    if ([string]::IsNullOrWhiteSpace($ContextPath)) {
+        throw "Config '$ConfigPath' has an empty instructions.context."
+    }
+
+    $PrivateData = Get-DevKitProperty -Object $Config -Name 'privateData'
+    if ($null -ne $PrivateData) {
+        $Docs = Get-DevKitProperty -Object $PrivateData -Name 'docs'
+        if ($null -ne $Docs) {
+            $DocsSource = [string](Get-DevKitProperty -Object $Docs -Name 'source' -Default '')
+            $DocsTarget = [string](Get-DevKitProperty -Object $Docs -Name 'target' -Default '')
+            if ([string]::IsNullOrWhiteSpace($DocsSource) -or [string]::IsNullOrWhiteSpace($DocsTarget)) {
+                throw "Config '$ConfigPath' privateData.docs requires source and target."
+            }
+        }
+
+        $Datasets = @(Get-DevKitProperty -Object $PrivateData -Name 'datasets' -Default @())
+        foreach ($Dataset in $Datasets) {
+            $DatasetSource = [string](Get-DevKitProperty -Object $Dataset -Name 'source' -Default '')
+            $DatasetTarget = [string](Get-DevKitProperty -Object $Dataset -Name 'target' -Default '')
+            if ([string]::IsNullOrWhiteSpace($DatasetSource) -or [string]::IsNullOrWhiteSpace($DatasetTarget)) {
+                throw "Config '$ConfigPath' contains a private dataset without source or target."
+            }
+            $Access = [string](Get-DevKitProperty -Object $Dataset -Name 'access' -Default 'read')
+            if ($Access -notin @('read', 'deny', 'write')) {
+                throw "Config '$ConfigPath' private dataset '$DatasetTarget' has invalid access '$Access'."
+            }
+        }
+
+        $Secrets = @(Get-DevKitProperty -Object $PrivateData -Name 'secrets' -Default @())
+        foreach ($Secret in $Secrets) {
+            $SecretName = [string]$Secret
+            if ($SecretName -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+                throw "Config '$ConfigPath' has invalid secret name '$SecretName'. Use an environment variable name only."
+            }
+        }
+    }
+
+    return $true
+}
+
+function Read-DevKitConfig {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Config file not found: '$Path'"
+    }
+    $Raw = [System.IO.File]::ReadAllText($Path)
+    try {
+        $Config = $Raw | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        throw "Config '$Path' is not valid JSON. $($_.Exception.Message)"
+    }
+    $null = Test-DevKitConfig -Config $Config -ConfigPath $Path
+    return $Config
+}
+
+function Write-DevKitConfig {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Config,
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    $Json = $Config | ConvertTo-Json -Depth 20
+    Write-DevKitTextFile -Path $Path -Content ($Json + [Environment]::NewLine)
+}
+
+function Get-DevKitEngineVersionFromConfig {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Config
+    )
+
+    $Engine = Get-DevKitProperty -Object $Config -Name 'engine'
+    return [string](Get-DevKitProperty -Object $Engine -Name 'version' -Default '')
+}
+
+function Get-DevKitPrivateData {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Config
+    )
+
+    return Get-DevKitProperty -Object $Config -Name 'privateData'
+}
+
+function Get-DevKitTools {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Config
+    )
+
+    return Get-DevKitProperty -Object $Config -Name 'tools'
+}

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "project": {
+    "id": "notes-app",
+    "name": "Notes App"
+  },
+  "engine": {
+    "mode": "vendored",
+    "version": "0.1.0"
+  },
+  "workspace": {
+    "kind": "plain",
+    "root": ".",
+    "create": true
+  },
+  "repositories": [],
+  "instructions": {
+    "profile": ".devkit/profile/AGENTS.md",
+    "context": ".devkit/profile/CONTEXT.md"
+  },
+  "privateData": {
+    "docs": null,
+    "datasets": [],
+    "secrets": []
+  },
+  "tools": {
+    "opencode": true,
+    "openclaude": false
+  }
+}

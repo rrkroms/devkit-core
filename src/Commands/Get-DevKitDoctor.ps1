@@ -1,0 +1,123 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Get-DevKitDoctor {
+    [CmdletBinding()]
+    param(
+        [string]$Path = (Get-Location).Path
+    )
+
+    $Failures = @()
+    $Warnings = @()
+
+    Write-Host 'DevKit doctor' -ForegroundColor Cyan
+    Write-Host ''
+
+    $Version = $PSVersionTable.PSVersion
+    if ($Version -lt [version]'5.1') {
+        $Failures += "PowerShell $Version is older than 5.1."
+        Write-Host ("FAIL PowerShell {0} is older than 5.1." -f $Version) -ForegroundColor Red
+    }
+    else {
+        Write-Host ("OK  PowerShell {0} ({1})" -f $Version, $PSVersionTable.PSEdition) -ForegroundColor Green
+    }
+
+    $Git = Get-Command git -ErrorAction SilentlyContinue
+    if ($null -eq $Git) {
+        $Warnings += 'Git was not found in PATH. Plain workspaces still work; Git workspaces and submodules need Git.'
+        Write-Host 'WARN Git was not found in PATH.' -ForegroundColor Yellow
+    }
+    else {
+        $GitVersion = (& git --version 2>$null | Select-Object -Last 1)
+        Write-Host ("OK  {0}" -f $GitVersion) -ForegroundColor Green
+    }
+
+    $TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('devkit-doctor-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null
+    try {
+        $TargetFile = Join-Path $TempRoot 'target.txt'
+        Write-DevKitTextFile -Path $TargetFile -Content 'target'
+        $FileLink = Join-Path $TempRoot 'file-link.txt'
+        try {
+            $FileLinkType = New-DevKitFileLink -LinkPath $FileLink -TargetPath $TargetFile
+            Write-Host ("OK  File links: {0}" -f $FileLinkType) -ForegroundColor Green
+        }
+        catch {
+            $Warnings += 'File symlinks are unavailable. DevKit copies generated files instead; AGENTS.md remains usable.'
+            Write-Host 'WARN File symlinks are unavailable; generated files will be copied.' -ForegroundColor Yellow
+        }
+
+        $TargetDir = Join-Path $TempRoot 'target-dir'
+        New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
+        $DirLink = Join-Path $TempRoot 'dir-link'
+        try {
+            $DirLinkType = New-DevKitDirectoryLink -LinkPath $DirLink -TargetPath $TargetDir
+            Write-Host ("OK  Directory links: {0}" -f $DirLinkType) -ForegroundColor Green
+        }
+        catch {
+            $Failures += 'Directory links (symlink or junction) are unavailable.'
+            Write-Host 'FAIL Directory links are unavailable.' -ForegroundColor Red
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $TempRoot) {
+            Remove-DevKitPath -Path $TempRoot
+        }
+    }
+
+    $ProjectRoot = $null
+    try {
+        $ProjectRoot = Get-DevKitProjectRoot -Path $Path
+    }
+    catch {
+        $Warnings += "Project path is not a directory: '$Path'."
+        Write-Host ("WARN Project path is not a directory: {0}" -f $Path) -ForegroundColor Yellow
+    }
+
+    if ($ProjectRoot) {
+        $ConfigPath = Join-Path $ProjectRoot '.devkit/config.json'
+        if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+            try {
+                $Config = Read-DevKitConfig -Path $ConfigPath
+                Write-Host ("OK  Config: {0}" -f $ConfigPath) -ForegroundColor Green
+                $EngineRoot = Get-DevKitEngineRoot -ProjectRoot $ProjectRoot -Config $Config
+                $EngineVersion = Get-DevKitEngineVersion -EngineRoot $EngineRoot
+                $ConfiguredVersion = Get-DevKitEngineVersionFromConfig -Config $Config
+                Write-Host ("OK  Engine: {0} ({1})" -f $EngineRoot, $EngineVersion) -ForegroundColor Green
+                if ($ConfiguredVersion -ne $EngineVersion) {
+                    $Failures += "Config expects engine $ConfiguredVersion but $EngineVersion is installed."
+                    Write-Host ("FAIL Engine version mismatch: config {0}, installed {1}" -f $ConfiguredVersion, $EngineVersion) -ForegroundColor Red
+                }
+                $WorkspaceRoot = Get-DevKitWorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+                if (Test-Path -LiteralPath $WorkspaceRoot -PathType Container) {
+                    Write-Host ("OK  Workspace: {0}" -f $WorkspaceRoot) -ForegroundColor Green
+                }
+                else {
+                    $Failures += "Workspace root is missing: '$WorkspaceRoot'."
+                    Write-Host ("FAIL Workspace root is missing: {0}" -f $WorkspaceRoot) -ForegroundColor Red
+                }
+            }
+            catch {
+                $Failures += $_.Exception.Message
+                Write-Host ("FAIL {0}" -f $_.Exception.Message) -ForegroundColor Red
+            }
+        }
+        else {
+            Write-Host 'INFO Project is not initialized. Run devkit init.' -ForegroundColor Cyan
+        }
+    }
+
+    Write-Host ''
+    if ($Failures.Count -gt 0) {
+        Write-Host ("Doctor found {0} failure(s) and {1} warning(s)." -f $Failures.Count, $Warnings.Count) -ForegroundColor Red
+    }
+    else {
+        Write-Host ("Doctor passed with {0} warning(s)." -f $Warnings.Count) -ForegroundColor Green
+    }
+
+    return [pscustomobject]@{
+        Ok       = ($Failures.Count -eq 0)
+        Failures = $Failures
+        Warnings = $Warnings
+    }
+}

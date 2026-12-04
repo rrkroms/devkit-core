@@ -1,0 +1,228 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Invoke-DevKitSetup {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string]$ConfigPath,
+        [switch]$Force,
+        [switch]$DryRun,
+        [switch]$SkipValidate
+    )
+
+    $ProjectRoot = Get-DevKitProjectRoot -Path $Path
+    if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
+        $ConfigPath = Join-Path $ProjectRoot '.devkit/config.json'
+    }
+    $ConfigPath = Get-DevKitNormalizedPath -Path $ConfigPath
+    $Config = Read-DevKitConfig -Path $ConfigPath
+
+    $EngineRoot = Get-DevKitEngineRoot -ProjectRoot $ProjectRoot -Config $Config
+    $EngineVersion = Get-DevKitEngineVersion -EngineRoot $EngineRoot
+    $ConfiguredVersion = Get-DevKitEngineVersionFromConfig -Config $Config
+    if ($ConfiguredVersion -ne $EngineVersion) {
+        Write-Host "WARN Config expects engine $ConfiguredVersion, but the installed engine is $EngineVersion." -ForegroundColor Yellow
+    }
+
+    $WorkspaceRoot = Get-DevKitWorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+    $Tools = Get-DevKitTools -Config $Config
+    $OpenCodeEnabled = [bool](Get-DevKitProperty -Object $Tools -Name 'opencode' -Default $true)
+    $OpenClaudeEnabled = [bool](Get-DevKitProperty -Object $Tools -Name 'openclaude' -Default $false)
+
+    if ($DryRun) {
+        Write-Host 'DRY RUN - no files will be changed.' -ForegroundColor Cyan
+        Write-Host "  Project:   $ProjectRoot"
+        Write-Host "  Config:    $ConfigPath"
+        Write-Host "  Engine:    $EngineRoot ($EngineVersion)"
+        Write-Host "  Workspace: $WorkspaceRoot"
+        Write-Host "  OpenCode:  $OpenCodeEnabled"
+        Write-Host "  OpenClaude:$OpenClaudeEnabled"
+        Write-Host "  Generated: $(Join-Path $ProjectRoot '.devkit/generated')"
+        return
+    }
+
+    Initialize-DevKitWorkspaceRoot -WorkspaceRoot $WorkspaceRoot -Config $Config
+
+    $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot
+    New-Item -ItemType Directory -Path $GeneratedRoot -Force | Out-Null
+
+    $GeneratedAgents = New-DevKitGeneratedAgents -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+    $GeneratedContext = New-DevKitGeneratedContext -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+    $GeneratedSecrets = New-DevKitGeneratedSecrets -ProjectRoot $ProjectRoot -Config $Config
+
+    $OpenCodeRoot = $null
+    if ($OpenCodeEnabled) {
+        $OpenCodeRoot = New-DevKitGeneratedOpenCode -ProjectRoot $ProjectRoot -WorkspaceRoot $WorkspaceRoot -EngineRoot $EngineRoot -Config $Config
+    }
+    $OpenClaudeRoot = $null
+    if ($OpenClaudeEnabled) {
+        $OpenClaudeRoot = New-DevKitGeneratedOpenClaude -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+    }
+
+    $LinkResults = @()
+
+    $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot 'AGENTS.md') -TargetPath $GeneratedAgents -Kind File -AllowCopy -Force:$Force
+    if ($GeneratedContext) {
+        $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot 'WORKSPACE_CONTEXT.md') -TargetPath $GeneratedContext -Kind File -AllowCopy -Force:$Force
+    }
+    if ($OpenCodeEnabled -and $OpenCodeRoot) {
+        $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot '.opencode') -TargetPath $OpenCodeRoot -Kind Directory -Force:$Force
+    }
+    if ($OpenClaudeEnabled -and $OpenClaudeRoot) {
+        $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot '.openclaude') -TargetPath $OpenClaudeRoot -Kind Directory -Force:$Force
+    }
+
+    $RepositoryExcludes = @{}
+    $Repositories = @(Get-DevKitProperty -Object $Config -Name 'repositories' -Default @())
+    foreach ($Repository in $Repositories) {
+        $RepositoryInfo = Test-DevKitRepository `
+            -Repository $Repository `
+            -WorkspaceRoot $WorkspaceRoot `
+            -ProjectRoot $ProjectRoot `
+            -EngineRoot $EngineRoot
+
+        $ProfileSource = Get-DevKitRepositoryProfileSource -Repository $Repository -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
+        if (Test-Path -LiteralPath $ProfileSource -PathType Leaf) {
+            $RepositoryAgentsPath = Join-Path $RepositoryInfo.Path 'AGENTS.md'
+            $LinkResults += Set-DevKitLink -LinkPath $RepositoryAgentsPath -TargetPath $ProfileSource -Kind File -AllowCopy -Force:$Force
+            if ($RepositoryInfo.IsGit) {
+                if (-not $RepositoryExcludes.ContainsKey($RepositoryInfo.Path)) {
+                    $RepositoryExcludes[$RepositoryInfo.Path] = @()
+                }
+                $RepositoryExcludes[$RepositoryInfo.Path] += '/AGENTS.md'
+            }
+        }
+        else {
+            $ConfiguredProfile = [string](Get-DevKitProperty -Object $Repository -Name 'profile' -Default '')
+            if (-not [string]::IsNullOrWhiteSpace($ConfiguredProfile)) {
+                throw "Repository '$($RepositoryInfo.Id)' profile not found: '$ProfileSource'"
+            }
+            Write-Host "WARN Repository '$($RepositoryInfo.Id)' has no profile; skipping AGENTS.md link." -ForegroundColor Yellow
+        }
+    }
+
+    $RootExcludes = @(
+        '/.devkit/engine',
+        '/.devkit/generated',
+        '/.devkit/private',
+        '/.devkit/state.json',
+        '/.devkit/config.local.json'
+    )
+    if (Test-Path -LiteralPath (Join-Path $ProjectRoot 'AGENTS.md')) {
+        $RootExcludes += '/AGENTS.md'
+    }
+    if ($GeneratedContext) {
+        $RootExcludes += '/WORKSPACE_CONTEXT.md'
+    }
+    if ($OpenCodeEnabled) {
+        $RootExcludes += '/.opencode'
+    }
+    if ($OpenClaudeEnabled) {
+        $RootExcludes += '/.openclaude'
+    }
+
+    $PrivateData = Get-DevKitPrivateData -Config $Config
+    if ($null -ne $PrivateData) {
+        $Docs = Get-DevKitProperty -Object $PrivateData -Name 'docs'
+        if ($null -ne $Docs) {
+            $DocsSourceValue = [string](Get-DevKitProperty -Object $Docs -Name 'source' -Default '')
+            $DocsTargetValue = [string](Get-DevKitProperty -Object $Docs -Name 'target' -Default '')
+            $DocsRequired = [bool](Get-DevKitProperty -Object $Docs -Name 'required' -Default $false)
+            $DocsSource = Resolve-DevKitProjectPath -Value $DocsSourceValue -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
+            $DocsTarget = Get-DevKitPrivateTargetPath -TargetValue $DocsTargetValue -BasePath $WorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
+            if (-not (Test-Path -LiteralPath $DocsSource)) {
+                if ($DocsRequired) {
+                    throw "Private docs source is missing: '$DocsSource'"
+                }
+                Write-Host "WARN Private docs source is missing: '$DocsSource'" -ForegroundColor Yellow
+            }
+            else {
+                $DocsKind = if (Test-Path -LiteralPath $DocsSource -PathType Container) { 'Directory' } else { 'File' }
+                $LinkResults += Set-DevKitLink -LinkPath $DocsTarget -TargetPath $DocsSource -Kind $DocsKind -Force:$Force
+                $Entry = Get-DevKitExcludeEntry -BasePath $WorkspaceRoot -TargetPath $DocsTarget
+                if ($Entry) {
+                    $RootExcludes += $Entry
+                }
+            }
+        }
+
+        $Datasets = @(Get-DevKitProperty -Object $PrivateData -Name 'datasets' -Default @())
+        foreach ($Dataset in $Datasets) {
+            $DatasetSourceValue = [string](Get-DevKitProperty -Object $Dataset -Name 'source' -Default '')
+            $DatasetTargetValue = [string](Get-DevKitProperty -Object $Dataset -Name 'target' -Default '')
+            $DatasetRequired = [bool](Get-DevKitProperty -Object $Dataset -Name 'required' -Default $true)
+            $DatasetSource = Resolve-DevKitProjectPath -Value $DatasetSourceValue -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
+            $DatasetTarget = Get-DevKitPrivateTargetPath -TargetValue $DatasetTargetValue -BasePath $WorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
+            if (-not (Test-Path -LiteralPath $DatasetSource)) {
+                if ($DatasetRequired) {
+                    throw "Private dataset source is missing: '$DatasetSource'"
+                }
+                Write-Host "WARN Private dataset source is missing: '$DatasetSource'" -ForegroundColor Yellow
+                continue
+            }
+            $DatasetKind = if (Test-Path -LiteralPath $DatasetSource -PathType Container) { 'Directory' } else { 'File' }
+            $LinkResults += Set-DevKitLink -LinkPath $DatasetTarget -TargetPath $DatasetSource -Kind $DatasetKind -Force:$Force
+            $Entry = Get-DevKitExcludeEntry -BasePath $WorkspaceRoot -TargetPath $DatasetTarget
+            if ($Entry) {
+                $RootExcludes += $Entry
+            }
+        }
+    }
+
+    if (Test-DevKitGitRepository -Path $WorkspaceRoot) {
+        $RootExcludePath = Add-DevKitGitExcludeEntries -RepositoryPath $WorkspaceRoot -Entries $RootExcludes
+        if ($RootExcludePath) {
+            Write-Host "Updated local Git excludes: $RootExcludePath" -ForegroundColor Green
+        }
+    }
+    foreach ($RepositoryPath in $RepositoryExcludes.Keys) {
+        $Entries = @($RepositoryExcludes[$RepositoryPath] | Select-Object -Unique)
+        $ExcludePath = Add-DevKitGitExcludeEntries -RepositoryPath $RepositoryPath -Entries $Entries
+        if ($ExcludePath) {
+            Write-Host "Updated local Git excludes: $ExcludePath" -ForegroundColor Green
+        }
+    }
+
+    $Project = Get-DevKitProperty -Object $Config -Name 'project'
+    $ProjectId = [string](Get-DevKitProperty -Object $Project -Name 'id' -Default 'project')
+    $StatePath = Join-Path $ProjectRoot '.devkit/state.json'
+    $State = [pscustomobject]@{
+        schemaVersion = 1
+        projectId     = $ProjectId
+        engineMode    = [string](Get-DevKitProperty -Object (Get-DevKitProperty -Object $Config -Name 'engine') -Name 'mode' -Default 'vendored')
+        engineVersion = $EngineVersion
+        generatedAt   = (Get-Date).ToString('o')
+        configHash    = Get-DevKitGeneratedHash -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+        links         = @($LinkResults | ForEach-Object {
+            [pscustomobject]@{
+                path     = $_.Path
+                target   = $_.Target
+                kind     = $_.Kind
+                linkType = $_.LinkType
+                state    = $_.State
+            }
+        })
+    }
+    Write-DevKitConfig -Config $State -Path $StatePath
+
+    Write-Host ''
+    Write-Host "Setup complete for '$ProjectId'." -ForegroundColor Green
+    Write-Host "  AGENTS.md:    $GeneratedAgents"
+    if ($GeneratedContext) {
+        Write-Host "  Context:      $GeneratedContext"
+    }
+    if ($OpenCodeRoot) {
+        Write-Host "  OpenCode:     $OpenCodeRoot"
+    }
+    if ($OpenClaudeRoot) {
+        Write-Host "  OpenClaude:   $OpenClaudeRoot"
+    }
+    if ($GeneratedSecrets) {
+        Write-Host "  Secrets file: $GeneratedSecrets (names only)"
+    }
+
+    if (-not $SkipValidate) {
+        Test-DevKitProject -Path $ProjectRoot -ConfigPath $ConfigPath
+    }
+}

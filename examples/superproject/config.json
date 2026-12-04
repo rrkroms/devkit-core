@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "project": {
+    "id": "platform-superproject",
+    "name": "Platform Superproject"
+  },
+  "engine": {
+    "mode": "vendored",
+    "version": "0.1.0"
+  },
+  "workspace": {
+    "kind": "superproject",
+    "root": ".",
+    "create": true
+  },
+  "repositories": [
+    {
+      "id": "api",
+      "path": "api",
+      "kind": "submodule",
+      "required": true,
+      "profile": ".devkit/profile/repos/api/AGENTS.md"
+    },
+    {
+      "id": "web",
+      "path": "web",
+      "kind": "submodule",
+      "required": true,
+      "profile": ".devkit/profile/repos/web/AGENTS.md"
+    }
+  ],
+  "instructions": {
+    "profile": ".devkit/profile/AGENTS.md",
+    "context": ".devkit/profile/CONTEXT.md"
+  },
+  "privateData": {
+    "docs": null,
+    "datasets": [],
+    "secrets": []
+  },
+  "tools": {
+    "opencode": true,
+    "openclaude": false
+  }
+}
