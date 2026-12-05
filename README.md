@@ -11,9 +11,10 @@ project, no central project registry.
   project config.
 - Supports plain folders, independent Git repositories, mixed workspaces and
   Git superprojects.
+- Links external files and folders into the workspace with live links.
 - Handles private docs, external datasets and secret references without storing
   secret values.
-- Validates links, Git excludes and private-data rules.
+- Validates links, folder targets, Git excludes and private-data rules.
 
 ## Quick start
 

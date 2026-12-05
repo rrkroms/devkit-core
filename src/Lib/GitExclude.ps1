@@ -71,6 +71,31 @@ function Test-DevKitGitRepository {
     return (Test-DevKitSamePath -FirstPath $TopLevel -SecondPath $Path)
 }
 
+function Get-DevKitGitRoot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    $Current = Get-DevKitNormalizedPath -Path $Path
+    if (-not (Test-Path -LiteralPath $Current -PathType Container)) {
+        $Current = Split-Path -Parent $Current
+    }
+
+    while (-not [string]::IsNullOrWhiteSpace($Current)) {
+        if (Test-DevKitGitRepository -Path $Current) {
+            return $Current
+        }
+        $Parent = Split-Path -Parent $Current
+        if ($Parent -eq $Current) {
+            break
+        }
+        $Current = $Parent
+    }
+
+    return $null
+}
+
 function Get-DevKitGitExcludePath {
     [CmdletBinding()]
     param(

@@ -29,6 +29,7 @@ function New-DevKitDefaultConfig {
             create = $true
         }
         repositories  = @()
+        folders       = @()
         instructions  = [pscustomobject]@{
             profile = '.devkit/profile/AGENTS.md'
             context = '.devkit/profile/CONTEXT.md'
@@ -121,6 +122,55 @@ function Test-DevKitConfig {
         }
     }
 
+    $Folders = @(Get-DevKitProperty -Object $Config -Name 'folders' -Default @())
+    $SeenFolderIds = @{}
+    $SeenFolderTargets = @{}
+    foreach ($Folder in $Folders) {
+        $FolderId = [string](Get-DevKitProperty -Object $Folder -Name 'id' -Default '')
+        if ([string]::IsNullOrWhiteSpace($FolderId)) {
+            throw "Config '$ConfigPath' contains a folder without an id."
+        }
+        if ($FolderId -notmatch '^[a-z0-9][a-z0-9-]*$') {
+            throw "Config '$ConfigPath' has invalid folder id '$FolderId'. Use lowercase kebab-case."
+        }
+        if ($SeenFolderIds.ContainsKey($FolderId)) {
+            throw "Config '$ConfigPath' contains duplicate folder id '$FolderId'."
+        }
+        $SeenFolderIds[$FolderId] = $true
+
+        $FolderMode = [string](Get-DevKitProperty -Object $Folder -Name 'mode' -Default 'link')
+        if ($FolderMode -notin @('link', 'manage')) {
+            throw "Config '$ConfigPath' folder '$FolderId' has invalid mode '$FolderMode'. Use 'link' or 'manage'."
+        }
+
+        $FolderSource = [string](Get-DevKitProperty -Object $Folder -Name 'source' -Default '')
+        if ($FolderMode -eq 'link' -and [string]::IsNullOrWhiteSpace($FolderSource)) {
+            throw "Config '$ConfigPath' folder '$FolderId' is missing source."
+        }
+        if ($FolderMode -eq 'manage' -and -not [string]::IsNullOrWhiteSpace($FolderSource)) {
+            throw "Config '$ConfigPath' folder '$FolderId' has mode 'manage' and must not define source."
+        }
+
+        $FolderTarget = [string](Get-DevKitProperty -Object $Folder -Name 'target' -Default '')
+        if ([string]::IsNullOrWhiteSpace($FolderTarget)) {
+            throw "Config '$ConfigPath' folder '$FolderId' is missing target."
+        }
+        $TargetKey = $FolderTarget.ToLowerInvariant()
+        if ($SeenFolderTargets.ContainsKey($TargetKey)) {
+            throw "Config '$ConfigPath' contains duplicate folder target '$FolderTarget'."
+        }
+        $SeenFolderTargets[$TargetKey] = $true
+
+        $FolderExclude = Get-DevKitProperty -Object $Folder -Name 'exclude' -Default $true
+        if ($FolderExclude -isnot [bool]) {
+            throw "Config '$ConfigPath' folder '$FolderId' has a non-boolean exclude value."
+        }
+        $FolderRequired = Get-DevKitProperty -Object $Folder -Name 'required' -Default $true
+        if ($FolderRequired -isnot [bool]) {
+            throw "Config '$ConfigPath' folder '$FolderId' has a non-boolean required value."
+        }
+    }
+
     $Instructions = Get-DevKitProperty -Object $Config -Name 'instructions'
     $ProfilePath = [string](Get-DevKitProperty -Object $Instructions -Name 'profile' -Default '.devkit/profile/AGENTS.md')
     if ([string]::IsNullOrWhiteSpace($ProfilePath)) {
@@ -206,6 +256,15 @@ function Get-DevKitEngineVersionFromConfig {
 
     $Engine = Get-DevKitProperty -Object $Config -Name 'engine'
     return [string](Get-DevKitProperty -Object $Engine -Name 'version' -Default '')
+}
+
+function Get-DevKitFolders {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Config
+    )
+
+    return @(Get-DevKitProperty -Object $Config -Name 'folders' -Default @())
 }
 
 function Get-DevKitPrivateData {

@@ -31,6 +31,15 @@ does not keep a list of projects anywhere else.
       "profile": ".devkit/profile/repos/api/AGENTS.md"
     }
   ],
+  "folders": [
+    {
+      "id": "external-docs",
+      "source": "D:/project-docs",
+      "target": "docs/external",
+      "exclude": true,
+      "required": true
+    }
+  ],
   "instructions": {
     "profile": ".devkit/profile/AGENTS.md",
     "context": ".devkit/profile/CONTEXT.md"
@@ -123,6 +132,72 @@ The profile file is linked as `AGENTS.md` inside the repository. When the
 repository is a Git repository, that link is added to its local
 `.git/info/exclude`.
 
+### `folders`
+
+An array. Each entry declares one file or folder that DevKit should manage. An
+empty array is valid. Unlike `repositories`, a folder does not need to be a Git
+repository, and no profile file is generated.
+
+| Field | Required | Rules |
+|---|---|---|
+| `id` | yes | Lowercase kebab-case, unique |
+| `mode` | no | `link` or `manage`. Default `link` |
+| `source` | link only | Absolute path or a path relative to the project root |
+| `target` | yes | Absolute path or a path relative to the workspace root |
+| `exclude` | no | Add the target to the nearest Git exclude. Default `true` |
+| `required` | no | Fail when the source or target is missing. Default `true` |
+
+The target must stay inside the workspace root and must not be a reserved path
+such as `.devkit`, `.opencode` or `.openclaude`. No target may contain a `.git`
+path segment. Targets must not overlap each other or a private-data target, must
+not equal or contain a configured repository, and must not equal the repository
+`AGENTS.md` link. A target may live inside a repository.
+
+#### `link` mode
+
+`source` and `target` must not overlap. `setup` creates a directory link when
+the source is a folder, or a file link when the source is a file. A directory
+link is live: files and subfolders created inside the target are immediately
+visible in the source, and the other way around. DevKit does not copy the
+folder and does not need to rescan it.
+
+```json
+"folders": [
+  {
+    "id": "docs",
+    "mode": "link",
+    "source": "D:/project-docs",
+    "target": "docs",
+    "exclude": true,
+    "required": true
+  }
+]
+```
+
+#### `manage` mode
+
+`source` is not used. The target must already exist inside the workspace.
+DevKit does not create a link; it checks that the target exists and, when
+`exclude` is true, adds it to the nearest Git exclude. Use this for an existing
+folder that must stay out of Git without being moved or linked. Changing an
+existing `link` entry to `manage` does not remove the existing link.
+
+```json
+"folders": [
+  {
+    "id": "uploads",
+    "mode": "manage",
+    "target": "uploads",
+    "exclude": true,
+    "required": true
+  }
+]
+```
+
+If `exclude` is true and the target is inside a Git repository, DevKit adds the
+target to that repository's local `.git/info/exclude`. This keeps external or
+private content out of Git without changing a tracked `.gitignore`.
+
 ### `instructions`
 
 | Field | Required | Rules |
@@ -188,6 +263,13 @@ placeholders and unset environment variables are errors.
 - A repository id or path is duplicated.
 - A repository id is not lowercase kebab-case.
 - A repository kind is not supported.
+- A folder id is duplicated or not lowercase kebab-case.
+- A folder target is duplicated.
+- A folder `mode` is not `link` or `manage`.
+- A folder is missing `target`.
+- A `link` folder is missing `source`.
+- A `manage` folder defines `source`.
+- A folder `exclude` or `required` value is not a boolean.
 - A private docs entry is missing `source` or `target`.
 - A dataset is missing `source` or `target`, or has an invalid `access`.
 - A secret name is not a valid environment-variable name.

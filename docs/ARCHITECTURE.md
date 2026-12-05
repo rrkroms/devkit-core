@@ -79,8 +79,10 @@ implicitly.
 7. Verify configured repositories and link each repository profile as
    `AGENTS.md`.
 8. Link private docs and datasets and add their targets to local excludes.
-9. Write `.devkit/state.json` with the config hash.
-10. Run validation unless `-SkipValidate` is set.
+9. Link each configured `link` folder at its target, validate each `manage`
+   target, and add the target to the nearest Git exclude when requested.
+10. Write `.devkit/state.json` with the config hash.
+11. Run validation unless `-SkipValidate` is set.
 
 Generated directories are rebuilt on every `setup`. Links and regular files that
 already match are left unchanged.
@@ -95,7 +97,9 @@ already match are left unchanged.
    deny and private-data rules.
 6. Check each repository exists and its `AGENTS.md` points to the profile.
 7. Check private paths and their local excludes.
-8. Recompute the config hash and compare it with `.devkit/state.json`.
+8. Check each configured folder: a `link` target points to its source, a
+   `manage` target exists, and its Git exclude is present.
+9. Recompute the config hash and compare it with `.devkit/state.json`.
 
 Validation does not repair anything. It tells the user to run `setup` or
 `setup -Force`.
@@ -164,8 +168,8 @@ Repository excludes:
 /AGENTS.md
 ```
 
-Private docs and dataset targets are added when they are inside the workspace
-root. External dataset mounts need no exclude.
+Private docs, dataset targets and folder targets with `exclude` enabled are
+added when they are inside the workspace root. External mounts need no exclude.
 
 ## State and hash
 

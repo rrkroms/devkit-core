@@ -74,6 +74,7 @@ function Invoke-DevKitSetup {
     }
 
     $RepositoryExcludes = @{}
+    $RepositoryPaths = @()
     $Repositories = @(Get-DevKitProperty -Object $Config -Name 'repositories' -Default @())
     foreach ($Repository in $Repositories) {
         $RepositoryInfo = Test-DevKitRepository `
@@ -81,6 +82,7 @@ function Invoke-DevKitSetup {
             -WorkspaceRoot $WorkspaceRoot `
             -ProjectRoot $ProjectRoot `
             -EngineRoot $EngineRoot
+        $RepositoryPaths += $RepositoryInfo.Path
 
         $ProfileSource = Get-DevKitRepositoryProfileSource -Repository $Repository -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
         if (Test-Path -LiteralPath $ProfileSource -PathType Leaf) {
@@ -101,6 +103,18 @@ function Invoke-DevKitSetup {
             Write-Host "WARN Repository '$($RepositoryInfo.Id)' has no profile; skipping AGENTS.md link." -ForegroundColor Yellow
         }
     }
+
+    $PrivateTargets = @(Get-DevKitPrivateTargetPaths `
+        -Config $Config `
+        -WorkspaceRoot $WorkspaceRoot `
+        -ProjectRoot $ProjectRoot `
+        -EngineRoot $EngineRoot)
+    $Folders = @(Get-DevKitResolvedFolders `
+        -Config $Config `
+        -WorkspaceRoot $WorkspaceRoot `
+        -ProjectRoot $ProjectRoot `
+        -EngineRoot $EngineRoot)
+    Assert-DevKitFolderTargetConflicts -Folders $Folders -RepositoryPaths $RepositoryPaths -PrivateTargets $PrivateTargets
 
     $RootExcludes = @(
         '/.devkit/engine',
@@ -166,6 +180,49 @@ function Invoke-DevKitSetup {
             $Entry = Get-DevKitExcludeEntry -BasePath $WorkspaceRoot -TargetPath $DatasetTarget
             if ($Entry) {
                 $RootExcludes += $Entry
+            }
+        }
+    }
+
+    foreach ($Folder in $Folders) {
+        if ($Folder.Mode -eq 'manage') {
+            if (-not $Folder.TargetExists) {
+                if ($Folder.Required) {
+                    throw "Folder '$($Folder.Id)' target is missing: '$($Folder.Target)'"
+                }
+                Write-Host "WARN Folder '$($Folder.Id)' target is missing: '$($Folder.Target)'" -ForegroundColor Yellow
+                continue
+            }
+            if ($Folder.Exclude) {
+                Assert-DevKitPathNotTracked -Path $Folder.Target
+            }
+        }
+        else {
+            if (-not $Folder.SourceExists) {
+                if ($Folder.Required) {
+                    throw "Folder '$($Folder.Id)' source is missing: '$($Folder.Source)'"
+                }
+                Write-Host "WARN Folder '$($Folder.Id)' source is missing: '$($Folder.Source)'" -ForegroundColor Yellow
+                continue
+            }
+            $LinkResults += Set-DevKitLink -LinkPath $Folder.Target -TargetPath $Folder.Source -Kind $Folder.Kind -Force:$Force
+        }
+
+        if ($Folder.Exclude) {
+            $GitRoot = Get-DevKitGitRoot -Path (Split-Path -Parent $Folder.Target)
+            if ($GitRoot) {
+                $Entry = Get-DevKitExcludeEntry -BasePath $GitRoot -TargetPath $Folder.Target
+                if ($Entry) {
+                    if (Test-DevKitSamePath -FirstPath $GitRoot -SecondPath $WorkspaceRoot) {
+                        $RootExcludes += $Entry
+                    }
+                    else {
+                        if (-not $RepositoryExcludes.ContainsKey($GitRoot)) {
+                            $RepositoryExcludes[$GitRoot] = @()
+                        }
+                        $RepositoryExcludes[$GitRoot] += $Entry
+                    }
+                }
             }
         }
     }

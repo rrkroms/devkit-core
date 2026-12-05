@@ -121,6 +121,46 @@ commit. It does not move pins.
 ]
 ```
 
+## Linked folders
+
+Use `folders` when a folder lives outside the project but must appear inside it.
+Add one entry and run `setup` once:
+
+```json
+"folders": [
+  {
+    "id": "docs",
+    "source": "D:/project-docs",
+    "target": "docs",
+    "exclude": true,
+    "required": true
+  }
+]
+```
+
+The target is a live link, not a copy. After `setup`:
+
+```text
+C:\dev\my-project\docs\guide\new.md
+  -> D:\project-docs\guide\new.md
+```
+
+Creating a file or subfolder inside `docs/` writes it to the source
+immediately. DevKit does not need to rescan the folder. When `exclude` is true,
+the target is added to the nearest Git repository's `.git/info/exclude`.
+
+The target must not overlap another folder target or a private-data target, and
+must not equal or contain a configured repository. It may live inside a
+repository, but it may not contain a `.git` path segment. For example, a folder
+link at `docs` cannot also contain a private docs link at `docs/private`.
+
+To manage a folder that already exists inside the workspace without linking it,
+use `"mode": "manage"`. DevKit checks that the target exists and excludes it
+from Git; it does not create a link or copy anything.
+
+A new top-level folder still needs one `folders` entry. DevKit does not scan the
+project and guess which folders to manage.
+
 ## Private data
 
 `init -PrivateData docs,datasets,secrets` creates the private-data section in
@@ -152,4 +192,6 @@ OpenClaude is disabled by default. Enable it with `-OpenClaude`, or set
 
 Both tools read the same generated `AGENTS.md` and repository profiles. The
 agent definitions are engine templates; project-specific agents and skills can
-be added under `.devkit/profile/agents/` and `.devkit/profile/skills/`.
+be added under `.devkit/profile/agents/` and `.devkit/profile/skills/`. Do not
+add files directly under `.opencode/` or `.openclaude/`: `setup` regenerates
+those directories.

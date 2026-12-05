@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "project": {
+    "id": "docs-site",
+    "name": "Docs Site"
+  },
+  "engine": {
+    "mode": "vendored",
+    "version": "0.1.0"
+  },
+  "workspace": {
+    "kind": "plain",
+    "root": ".",
+    "create": true
+  },
+  "repositories": [],
+  "folders": [
+    {
+      "id": "docs",
+      "mode": "link",
+      "source": "D:/project-docs",
+      "target": "docs",
+      "exclude": true,
+      "required": true
+    }
+  ],
+  "instructions": {
+    "profile": ".devkit/profile/AGENTS.md",
+    "context": ".devkit/profile/CONTEXT.md"
+  },
+  "privateData": {
+    "docs": null,
+    "datasets": [],
+    "secrets": []
+  },
+  "tools": {
+    "opencode": true,
+    "openclaude": false
+  }
+}

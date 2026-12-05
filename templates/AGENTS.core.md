@@ -13,6 +13,7 @@ This file is the generated, shared instruction set for development agents workin
 - `.devkit/generated/` is generated output. Never edit it by hand.
 - `AGENTS.md`, `WORKSPACE_CONTEXT.md`, `.opencode/` and `.openclaude/` at the project root are local links or copies of generated files. They are excluded through local Git exclude files and are never committed.
 - Each repository listed in the config is independent. It may be a Git repository, a submodule or a plain directory. Keep its history, branches, tags and release lifecycle separate unless the project config says otherwise.
+- Each `folders` entry is a live link or an existing managed path. Inspect the configured target at runtime; do not rely on a cached file list.
 - The engine location is selected by `engine.mode`: `vendored` uses `.devkit/engine/`, `global` uses the user-level engine install.
 
 ## Launch and context loading

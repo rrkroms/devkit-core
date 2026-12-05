@@ -186,7 +186,7 @@ function Get-DevKitRepositoryProfileSource {
     return Get-DevKitNormalizedPath -Path $Resolved
 }
 
-function Get-DevKitPrivateTargetPath {
+function Get-DevKitManagedTargetPath {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$TargetValue,
@@ -201,6 +201,222 @@ function Get-DevKitPrivateTargetPath {
         $Resolved = Join-Path $BasePath $Resolved
     }
     return Get-DevKitNormalizedPath -Path $Resolved
+}
+
+function Assert-DevKitManagedTargetPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetPath,
+        [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
+        [Parameter(Mandatory = $true)][string]$Label
+    )
+
+    if (Test-DevKitSamePath -FirstPath $TargetPath -SecondPath $WorkspaceRoot) {
+        throw "$Label target cannot be the workspace root: '$TargetPath'"
+    }
+    if (-not (Test-DevKitPathWithin -ParentPath $WorkspaceRoot -ChildPath $TargetPath)) {
+        throw "$Label target is outside the workspace root: '$TargetPath'"
+    }
+
+    $Relative = (Get-DevKitRelativePath -RootPath $WorkspaceRoot -Path $TargetPath) -replace '\\', '/'
+    $Normalized = $Relative.Trim('/').ToLowerInvariant()
+    $Reserved = @('.git', '.devkit', '.opencode', '.openclaude', 'agents.md', 'workspace_context.md')
+    foreach ($ReservedPath in $Reserved) {
+        if ($Normalized -eq $ReservedPath -or $Normalized.StartsWith($ReservedPath + '/')) {
+            throw "$Label target is reserved: '$Relative'"
+        }
+    }
+    if (@($Normalized.Split('/')) -contains '.git') {
+        throw "$Label target is inside a Git metadata directory: '$Relative'"
+    }
+}
+
+function Resolve-DevKitFolder {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Folder,
+        [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$EngineRoot
+    )
+
+    $FolderId = [string](Get-DevKitProperty -Object $Folder -Name 'id' -Default '')
+    $Mode = [string](Get-DevKitProperty -Object $Folder -Name 'mode' -Default 'link')
+    $TargetValue = [string](Get-DevKitProperty -Object $Folder -Name 'target' -Default '')
+    $Required = [bool](Get-DevKitProperty -Object $Folder -Name 'required' -Default $true)
+    $Exclude = [bool](Get-DevKitProperty -Object $Folder -Name 'exclude' -Default $true)
+
+    $Target = Get-DevKitManagedTargetPath -TargetValue $TargetValue -BasePath $WorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
+    Assert-DevKitManagedTargetPath -TargetPath $Target -WorkspaceRoot $WorkspaceRoot -Label "Folder '$FolderId'"
+
+    $Source = $null
+    $SourceExists = $false
+    $TargetExists = Test-Path -LiteralPath $Target
+    $Kind = $null
+
+    if ($Mode -eq 'manage') {
+        if (Test-Path -LiteralPath $Target -PathType Container) {
+            $Kind = 'Directory'
+        }
+        elseif (Test-Path -LiteralPath $Target -PathType Leaf) {
+            $Kind = 'File'
+        }
+        elseif ($TargetExists) {
+            throw "Folder '$FolderId' target is neither a file nor a directory: '$Target'"
+        }
+    }
+    else {
+        $SourceValue = [string](Get-DevKitProperty -Object $Folder -Name 'source' -Default '')
+        $Source = Resolve-DevKitProjectPath -Value $SourceValue -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
+        $SourceExists = Test-Path -LiteralPath $Source
+
+        if (Test-DevKitSamePath -FirstPath $Source -SecondPath $Target) {
+            throw "Folder '$FolderId' source and target are the same path: '$Source'"
+        }
+        if ((Test-DevKitPathWithin -ParentPath $Source -ChildPath $Target) -or
+            (Test-DevKitPathWithin -ParentPath $Target -ChildPath $Source)) {
+            throw "Folder '$FolderId' source and target overlap: '$Source' -> '$Target'"
+        }
+
+        if (Test-Path -LiteralPath $Source -PathType Container) {
+            $Kind = 'Directory'
+        }
+        elseif (Test-Path -LiteralPath $Source -PathType Leaf) {
+            $Kind = 'File'
+        }
+        elseif ($SourceExists) {
+            throw "Folder '$FolderId' source is neither a file nor a directory: '$Source'"
+        }
+    }
+
+    return [pscustomobject]@{
+        Id           = $FolderId
+        Mode         = $Mode
+        Source       = $Source
+        Target       = $Target
+        Kind         = $Kind
+        Required     = $Required
+        Exclude      = $Exclude
+        SourceExists = $SourceExists
+        TargetExists = $TargetExists
+    }
+}
+
+function Get-DevKitResolvedFolders {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Config,
+        [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$EngineRoot
+    )
+
+    $Resolved = @()
+    foreach ($Folder in @(Get-DevKitFolders -Config $Config)) {
+        $Resolved += Resolve-DevKitFolder `
+            -Folder $Folder `
+            -WorkspaceRoot $WorkspaceRoot `
+            -ProjectRoot $ProjectRoot `
+            -EngineRoot $EngineRoot
+    }
+
+    for ($FirstIndex = 0; $FirstIndex -lt $Resolved.Count; $FirstIndex++) {
+        for ($SecondIndex = $FirstIndex + 1; $SecondIndex -lt $Resolved.Count; $SecondIndex++) {
+            $First = $Resolved[$FirstIndex]
+            $Second = $Resolved[$SecondIndex]
+            if (Test-DevKitSamePath -FirstPath $First.Target -SecondPath $Second.Target) {
+                throw "Folders '$($First.Id)' and '$($Second.Id)' share target '$($First.Target)'."
+            }
+            if ((Test-DevKitPathWithin -ParentPath $First.Target -ChildPath $Second.Target) -or
+                (Test-DevKitPathWithin -ParentPath $Second.Target -ChildPath $First.Target)) {
+                throw "Folders '$($First.Id)' and '$($Second.Id)' have overlapping targets: '$($First.Target)' and '$($Second.Target)'."
+            }
+        }
+    }
+
+    return $Resolved
+}
+
+function Get-DevKitPrivateTargetPaths {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Config,
+        [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$EngineRoot
+    )
+
+    $Targets = @()
+    $PrivateData = Get-DevKitPrivateData -Config $Config
+    if ($null -eq $PrivateData) {
+        return $Targets
+    }
+
+    $Docs = Get-DevKitProperty -Object $PrivateData -Name 'docs'
+    if ($null -ne $Docs) {
+        $DocsTargetValue = [string](Get-DevKitProperty -Object $Docs -Name 'target' -Default '')
+        $Targets += Get-DevKitPrivateTargetPath `
+            -TargetValue $DocsTargetValue `
+            -BasePath $WorkspaceRoot `
+            -ProjectRoot $ProjectRoot `
+            -EngineRoot $EngineRoot
+    }
+
+    $Datasets = @(Get-DevKitProperty -Object $PrivateData -Name 'datasets' -Default @())
+    foreach ($Dataset in $Datasets) {
+        $DatasetTargetValue = [string](Get-DevKitProperty -Object $Dataset -Name 'target' -Default '')
+        $Targets += Get-DevKitPrivateTargetPath `
+            -TargetValue $DatasetTargetValue `
+            -BasePath $WorkspaceRoot `
+            -ProjectRoot $ProjectRoot `
+            -EngineRoot $EngineRoot
+    }
+
+    return $Targets
+}
+
+function Assert-DevKitFolderTargetConflicts {
+    [CmdletBinding()]
+    param(
+        [object[]]$Folders = @(),
+        [string[]]$RepositoryPaths = @(),
+        [string[]]$PrivateTargets = @()
+    )
+
+    foreach ($Folder in $Folders) {
+        foreach ($RepositoryPath in $RepositoryPaths) {
+            if (Test-DevKitSamePath -FirstPath $Folder.Target -SecondPath $RepositoryPath) {
+                throw "Folder '$($Folder.Id)' target is a configured repository path: '$RepositoryPath'"
+            }
+            if (Test-DevKitPathWithin -ParentPath $Folder.Target -ChildPath $RepositoryPath) {
+                throw "Folder '$($Folder.Id)' target contains a configured repository: '$($Folder.Target)' contains '$RepositoryPath'"
+            }
+            $RepositoryAgents = Join-Path $RepositoryPath 'AGENTS.md'
+            if (Test-DevKitSamePath -FirstPath $Folder.Target -SecondPath $RepositoryAgents) {
+                throw "Folder '$($Folder.Id)' target conflicts with the repository profile link: '$RepositoryAgents'"
+            }
+        }
+
+        foreach ($PrivateTarget in $PrivateTargets) {
+            if ((Test-DevKitSamePath -FirstPath $Folder.Target -SecondPath $PrivateTarget) -or
+                (Test-DevKitPathWithin -ParentPath $Folder.Target -ChildPath $PrivateTarget) -or
+                (Test-DevKitPathWithin -ParentPath $PrivateTarget -ChildPath $Folder.Target)) {
+                throw "Folder '$($Folder.Id)' target overlaps a private-data target: '$($Folder.Target)' and '$PrivateTarget'"
+            }
+        }
+    }
+}
+
+function Get-DevKitPrivateTargetPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetValue,
+        [Parameter(Mandatory = $true)][string]$BasePath,
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$EngineRoot
+    )
+
+    return Get-DevKitManagedTargetPath -TargetValue $TargetValue -BasePath $BasePath -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
 }
 
 function Resolve-DevKitProjectPath {

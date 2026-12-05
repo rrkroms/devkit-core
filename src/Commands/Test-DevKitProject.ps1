@@ -179,12 +179,14 @@ function Test-DevKitProject {
     }
 
     $Repositories = @(Get-DevKitProperty -Object $Config -Name 'repositories' -Default @())
+    $RepositoryPaths = @()
     foreach ($Repository in $Repositories) {
         $RepositoryInfo = Test-DevKitRepository `
             -Repository $Repository `
             -WorkspaceRoot $WorkspaceRoot `
             -ProjectRoot $ProjectRoot `
             -EngineRoot $EngineRoot
+        $RepositoryPaths += $RepositoryInfo.Path
 
         $ProfileSource = Get-DevKitRepositoryProfileSource -Repository $Repository -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
         if (Test-Path -LiteralPath $ProfileSource -PathType Leaf) {
@@ -202,6 +204,18 @@ function Test-DevKitProject {
             Write-Host "WARN Repository '$($RepositoryInfo.Id)' has no profile." -ForegroundColor Yellow
         }
     }
+
+    $PrivateTargets = @(Get-DevKitPrivateTargetPaths `
+        -Config $Config `
+        -WorkspaceRoot $WorkspaceRoot `
+        -ProjectRoot $ProjectRoot `
+        -EngineRoot $EngineRoot)
+    $Folders = @(Get-DevKitResolvedFolders `
+        -Config $Config `
+        -WorkspaceRoot $WorkspaceRoot `
+        -ProjectRoot $ProjectRoot `
+        -EngineRoot $EngineRoot)
+    Assert-DevKitFolderTargetConflicts -Folders $Folders -RepositoryPaths $RepositoryPaths -PrivateTargets $PrivateTargets
 
     $PrivateData = Get-DevKitPrivateData -Config $Config
     if ($null -ne $PrivateData) {
@@ -266,6 +280,43 @@ function Test-DevKitProject {
             }
             else {
                 Write-Host "OK  Environment variable is set: $SecretName" -ForegroundColor Green
+            }
+        }
+    }
+
+    foreach ($Folder in $Folders) {
+        if ($Folder.Mode -eq 'manage') {
+            if (-not $Folder.TargetExists) {
+                if ($Folder.Required) {
+                    throw "Folder '$($Folder.Id)' target is missing: '$($Folder.Target)'"
+                }
+                Write-Host "WARN Folder '$($Folder.Id)' target is missing: '$($Folder.Target)'" -ForegroundColor Yellow
+                continue
+            }
+        }
+        else {
+            if (-not $Folder.SourceExists) {
+                if ($Folder.Required) {
+                    throw "Folder '$($Folder.Id)' source is missing: '$($Folder.Source)'"
+                }
+                Write-Host "WARN Folder '$($Folder.Id)' source is missing: '$($Folder.Source)'" -ForegroundColor Yellow
+                continue
+            }
+            if ($Folder.Kind -eq 'Directory') {
+                Assert-DevKitManagedDirectory -Path $Folder.Target -ExpectedPath $Folder.Source -Label "Folder '$($Folder.Id)'"
+            }
+            else {
+                Assert-DevKitManagedFile -Path $Folder.Target -ExpectedPath $Folder.Source -Label "Folder '$($Folder.Id)'"
+            }
+        }
+
+        if ($Folder.Exclude) {
+            $GitRoot = Get-DevKitGitRoot -Path (Split-Path -Parent $Folder.Target)
+            if ($GitRoot) {
+                $Entry = Get-DevKitExcludeEntry -BasePath $GitRoot -TargetPath $Folder.Target
+                if ($Entry) {
+                    Assert-DevKitIgnored -RepositoryPath $GitRoot -RelativePath $Entry.TrimStart('/') -Label "Folder '$($Folder.Id)'"
+                }
             }
         }
     }

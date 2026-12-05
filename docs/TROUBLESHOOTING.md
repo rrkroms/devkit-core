@@ -71,6 +71,13 @@ Config, profile or engine changed since the last setup. Run devkit setup.
 Run `setup` to regenerate the layer and refresh the hash. This is expected after
 editing the config, the profile or the context.
 
+## Files added to `.opencode` or `.openclaude` disappeared
+
+Those directories are generated output. `setup` removes and rebuilds them, so
+direct edits are lost. Add agents under `.devkit/profile/agents/` and skills
+under `.devkit/profile/skills/` instead; `setup` links them into both tool
+directories.
+
 ## Repository profile is missing
 
 Each configured repository needs a profile at

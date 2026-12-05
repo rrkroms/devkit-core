@@ -82,10 +82,16 @@ WORKSPACE_CONTEXT.md   -> .devkit/generated/WORKSPACE_CONTEXT.md
 
 Each configured repository gets `AGENTS.md` -> its profile.
 
+Each configured `link` folder gets a live link at its target. A folder link is
+not a copy: files and subfolders created inside the target are immediately
+visible in the source. A `manage` folder is checked in place and is not linked.
+When `exclude` is true, the target is added to the nearest Git repository's
+local `.git/info/exclude`.
+
 ## `validate`
 
-Checks the config, engine version, generated files, links, Git excludes, private
-data and state hash.
+Checks the config, engine version, generated files, links, Git excludes, folders,
+private data and state hash.
 
 ```powershell
 devkit.ps1 validate -Path C:\dev\my-project
@@ -98,6 +104,8 @@ Validation fails when:
 - A generated OpenCode config is missing the default agent, the `.env` deny or
   the private-data permission rules.
 - A managed path is tracked by Git or is not excluded locally.
+- A configured `link` folder source or `manage` target is missing when it is
+  required, or a link points to the wrong target.
 - A configured private path is missing when it is required.
 - The config, profile, context or engine changed since the last `setup`.
 
