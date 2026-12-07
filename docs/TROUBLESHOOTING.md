@@ -55,7 +55,7 @@ root. For links, the backup records the link path and target in `links.txt`.
 ## Config expects a different engine version
 
 ```text
-Config expects engine 0.1.0, but the installed engine is 0.2.0.
+Config expects engine 0.2.0, but the installed engine is 0.3.0.
 ```
 
 Either update `engine.version` in `.devkit/config.json` or install the expected
@@ -107,8 +107,75 @@ DevKit does not move pins and does not run `git submodule update --remote`.
 
 ## Git is not found
 
-Plain folders work without Git. Git repositories, multi-repository workspaces
-and superprojects require Git in `PATH`. Install Git and reopen the terminal.
+Git is required for every project, including plain folders, because `.devkit` is
+always its own Git repository. Install Git, reopen the terminal and run
+`devkit setup` again.
+
+## Project DevKit repository is missing or invalid
+
+```text
+Project DevKit repository is not valid: 'C:\dev\my-project\.devkit'. Run devkit setup or devkit doctor.
+```
+
+Run:
+
+```powershell
+C:\dev\my-project\.devkit\engine\devkit.ps1 setup -Path C:\dev\my-project
+```
+
+`setup` rebuilds a missing `.devkit/.git`, restores the required `.gitignore`
+entries and creates the initial commit when `git.initialCommit` is `true`. It
+does not delete real `.devkit` content. If `.devkit` itself is a link, replace
+it with a real directory; DevKit refuses to follow a linked repository path.
+
+## DevKit repository has uncommitted changes
+
+This is a warning from `validate` and `doctor`, not a failure. Inspect and commit
+the changes through the gateway:
+
+```powershell
+C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project status
+C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project add private/report.pdf
+C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project --devkit-approve commit -m "Add report"
+```
+
+## Git gateway says approval is required
+
+Exit code `3` means the command is allowed but needs explicit approval. Review
+the exact command and its effect with the user, then rerun it with `-Approve`
+(`devkit.ps1 git`) or `--devkit-approve` (`devkit-git.ps1`).
+
+In `manual` mode, every write prints the command instead of running it, even
+with approval. Change `git.mode` only with the user's agreement.
+
+## Git gateway denied the command
+
+Exit code `4` means the gateway will not run the command. Do not bypass it with
+raw `git`, `-C`, `--git-dir` or a changed environment. Common reasons:
+
+- `-C` or a global Git option points outside `.devkit`.
+- `config --global`, `--system` or `--file` is used.
+- A submodule, alias, credential URL, `ext::` or `fd::` transport is used.
+- A force, editor, interactive or hook-bypass option is used.
+- The command is not supported by the policy.
+
+If the operation is legitimate, create a sanitized capability report and send it
+to the `devkit-core` maintainer after the user agrees.
+
+## Reports do not contain enough detail
+
+That is intentional. Reports are sanitized before they are written: only engine
+metadata, command and reason tokens, exit codes and numeric counts are kept.
+Use the local audit log `.devkit/reports/git.log` for the local decision history.
+Do not paste paths, repository names, URLs, secrets or file contents into a
+report.
+
+## Report target is missing
+
+When `maintainer.reportTarget` is empty or points to a missing local directory,
+the project DevKit agent must ask the user for the `devkit-core` checkout path
+or issue URL, save it in `.devkit/config.json`, run `devkit setup` and commit the
+config through the gateway. The report is still created locally first.
 
 ## Private docs source is missing
 
@@ -131,6 +198,23 @@ git -C C:\dev\my-project rm --cached AGENTS.md
 ```
 
 Never remove a tracked source file just to make validation pass.
+
+## `validate` says the DevKit repository tracks an ignored path
+
+```text
+Project DevKit repository tracks an ignored path: 'generated/AGENTS.md'.
+```
+
+An ignored path was committed earlier. Remove it from the DevKit index only
+after confirming it is generated or machine-local:
+
+```powershell
+C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project --devkit-approve rm --cached generated/AGENTS.md
+```
+
+Then run `devkit setup` and `devkit validate` again. Never remove
+`.devkit/config.json`, `.devkit/profile/**`, `.devkit/private/**` or a report
+just to make validation pass.
 
 ## Broken links after moving the project
 

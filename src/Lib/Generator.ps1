@@ -280,7 +280,7 @@ function New-DevKitGeneratedOpenCode {
         $Permissions += $Rule
     }
     $Base.permissions = $Permissions
-    $Base.default_agent = 'project-coder'
+    $Base.default_agent = 'project-devkit'
 
     $ConfigJson = $Base | ConvertTo-Json -Depth 20
     Write-DevKitTextFile -Path (Join-Path $OpenCodeRoot 'opencode.json') -Content ($ConfigJson + [Environment]::NewLine)

@@ -1,15 +1,15 @@
 # Getting started
 
 DevKit Core is a project-local development toolkit. Each project gets its own
-`.devkit/` directory, its own config and its own generated agent configuration.
-There is no central project registry.
+`.devkit/` directory, its own config, its own Git repository and its own
+generated agent configuration. There is no central project registry.
 
 ## Requirements
 
 - Windows 10 or Windows 11.
 - Windows PowerShell 5.1 or PowerShell 7+.
-- Git is optional for plain folders. It is required for Git repositories,
-  multi-repository workspaces and superprojects.
+- Git in `PATH`. Git is required for every project, including plain folders,
+  because `.devkit/` is always its own Git repository.
 - No administrator rights are required for the default setup. DevKit uses a
   directory junction when symbolic links are unavailable.
 
@@ -28,6 +28,11 @@ C:\tools\devkit-core\devkit.ps1 init -Path C:\dev\my-project
 then self-contained and does not depend on the clone. If the target directory
 does not exist, `init` creates it.
 
+The installation records the `devkit-core` checkout in
+`maintainer.coreRepository` when the engine runs from a source checkout. When
+the engine was installed from a copy or a global install, the value stays empty
+and can be set by hand or with `DEVKIT_CORE_REPOSITORY`.
+
 ### Global mode (opt-in)
 
 ```powershell
@@ -38,12 +43,12 @@ devkit init -Path C:\dev\my-project -EngineMode global
 The global engine lives in `%USERPROFILE%\.devkit\engine`. Set
 `engine.mode` to `global` in the project config. Do not mix modes in one
 project. Set the `DEVKIT_HOME` environment variable to move the global engine,
-backups and command shim to a different directory, for example in CI or tests.
+backups and command shims to a different directory, for example in CI or tests.
 
 ## First setup
 
 ```powershell
-# 1. Create the project-local config and engine
+# 1. Create the project-local config, engine and DevKit Git repository
 C:\tools\devkit-core\devkit.ps1 init -Path C:\dev\my-project
 
 # 2. Edit the config and the project profile
@@ -66,9 +71,17 @@ After `setup`, the project root contains:
 | `WORKSPACE_CONTEXT.md` | Generated copy of `.devkit/profile/CONTEXT.md` |
 | `.opencode/` | Generated OpenCode config, agents and skills |
 | `.openclaude/` | Generated OpenClaude config, when enabled |
+| `.devkit/.git/` | Project DevKit Git repository |
+| `.devkit/.gitignore` | Ignore rules for the DevKit repository |
 | `.devkit/generated/` | Generated source files |
+| `.devkit/reports/` | Local Git audit log and capability reports |
 | `.devkit/state.json` | Setup state and config hash |
 | `.devkit/engine/` | Vendored engine, in vendored mode |
+
+The parent project excludes `/.devkit` through its local Git exclude file. If
+the parent is not a Git repository, DevKit still creates the `.devkit`
+repository; the exclude is added when the parent becomes a repository and
+`setup` runs again.
 
 When `init` is run with `-PrivateData docs`, the project context is created at
 `.devkit/private/context/CONTEXT.md` instead of `.devkit/profile/CONTEXT.md`, and
@@ -77,9 +90,58 @@ When `init` is run with `-PrivateData docs`, the project context is created at
 The root links are excluded through the local Git exclude file when the project
 is a Git repository. They are never committed.
 
+## Project DevKit repository
+
+`init` and `setup` create and repair `.devkit` as a Git repository. It is
+independent of the parent project and of every product repository.
+
+Tracked content:
+
+- `.devkit/config.json`
+- `.devkit/profile/`
+- `.devkit/private/`
+- `.devkit/reports/*.md`
+- `.devkit/.gitignore`
+
+Ignored content:
+
+- `.devkit/engine/`
+- `.devkit/generated/`
+- `.devkit/mounts/`
+- `.devkit/state.json`
+- `.devkit/config.local.json`
+- `.devkit/backups/`
+- `.devkit/reports/git.log`
+
+The default agent is `project-devkit`. It owns only the DevKit repository,
+collects private project data and creates reports. Use `project-coder` for
+product source changes.
+
+All DevKit Git operations go through the gateway:
+
+```powershell
+# Vendored engine
+C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project status
+
+# Engine CLI
+C:\dev\my-project\.devkit\engine\devkit.ps1 git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
+```
+
+The gateway reads `git.mode` from the config:
+
+- `manual`: reads run, writes are printed for the user to run manually.
+- `ask` (default): reads run; every write, remote or destructive action needs
+  explicit approval.
+- `auto`: routine writes run; remote, destructive, credential, submodule and
+  force operations still need approval.
+
+An approval is one action. Rerun the exact command with `-Approve` or
+`--devkit-approve` only after the user agrees. Exit code `3` means approval is
+required. Exit code `4` means the gateway denied the command.
+
 ## Plain folder
 
-A plain folder needs no Git:
+A plain folder still needs Git because `.devkit` is a Git repository:
 
 ```powershell
 New-Item -ItemType Directory C:\dev\notes
@@ -107,6 +169,9 @@ C:\dev\notes\.devkit\engine\devkit.ps1 validate -Path C:\dev\notes
 Each repository gets an `AGENTS.md` link to its profile, and the link is added
 to that repository's `.git/info/exclude`. The profile should point readers back
 to the workspace root `AGENTS.md` and `WORKSPACE_CONTEXT.md`.
+
+The project DevKit agent must not operate on these repositories. Product Git
+commands belong to the user or to `project-coder`, not to the DevKit gateway.
 
 ## Superproject
 
@@ -176,11 +241,33 @@ the config. Fill in the sources and targets, then run `setup`:
 }
 ```
 
-- Private docs are linked into the workspace and excluded from Git.
+- Private docs are linked into the workspace and excluded from product Git.
+  Their source under `.devkit/private/` is tracked by the DevKit repository.
 - Datasets are external read-only mounts. DevKit does not copy them.
 - Secrets are environment-variable names only. DevKit never stores values.
 
 See `docs/PRIVATE-DATA.md` for details.
+
+## Reports
+
+Reports always start as local files in `.devkit/reports/`:
+
+```powershell
+C:\dev\my-project\.devkit\engine\devkit.ps1 report -Path C:\dev\my-project `
+  -ReportKind capability-gap -ReportCommand git -ReportExitCode 4 `
+  -ReportReasonCode option-denied -ReportCounts checks=1
+```
+
+A report contains only engine metadata, command tokens, exit codes, reason codes
+and numeric counts. It contains no project path, project name, repository name,
+file path, URL, credential, file content or free-form text.
+
+`maintainer.reportTarget` records where an approved report should be sent. The
+default is the local `reports/inbox` directory of the recorded `devkit-core`
+checkout. If the configured target is missing, the project DevKit agent asks the
+user for the `devkit-core` path or issue URL and saves the choice in the config.
+
+Creating a report is always local. Sending it is a separate user decision.
 
 ## OpenCode and OpenClaude
 
@@ -191,7 +278,8 @@ OpenClaude is disabled by default. Enable it with `-OpenClaude`, or set
 `"tools": { "openclaude": true }` in the config.
 
 Both tools read the same generated `AGENTS.md` and repository profiles. The
-agent definitions are engine templates; project-specific agents and skills can
-be added under `.devkit/profile/agents/` and `.devkit/profile/skills/`. Do not
-add files directly under `.opencode/` or `.openclaude/`: `setup` regenerates
-those directories.
+default agent is `project-devkit`; `project-coder` handles product source
+changes. The agent definitions are engine templates; project-specific agents and
+skills can be added under `.devkit/profile/agents/` and
+`.devkit/profile/skills/`. Do not add files directly under `.opencode/` or
+`.openclaude/`: `setup` regenerates those directories.

@@ -37,7 +37,7 @@ if (Test-Path -LiteralPath $Destination) {
 }
 New-Item -ItemType Directory -Path $Destination -Force | Out-Null
 
-foreach ($ItemName in @('devkit.ps1', 'VERSION', 'src', 'templates', 'docs')) {
+foreach ($ItemName in @('devkit.ps1', 'devkit-git.ps1', 'VERSION', 'src', 'templates', 'docs')) {
     $SourcePath = Join-Path $SourceRoot $ItemName
     if (-not (Test-Path -LiteralPath $SourcePath)) {
         throw "Engine payload item is missing: '$SourcePath'"
@@ -55,8 +55,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$Destination\devkit.ps1" %*
 $Encoding = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($ShimPath, $Shim, $Encoding)
 
+$GitShimPath = Join-Path $BinRoot 'devkit-git.cmd'
+$GitShim = @"
+@echo off
+powershell -NoProfile -ExecutionPolicy Bypass -File "$Destination\devkit-git.ps1" %*
+"@
+[System.IO.File]::WriteAllText($GitShimPath, $GitShim, $Encoding)
+
 Write-Host "Installed DevKit $Version to $Destination" -ForegroundColor Green
 Write-Host "Command shim: $ShimPath"
+Write-Host "Git gateway shim: $GitShimPath"
 
 if ($AddToPath) {
     $UserPath = [System.Environment]::GetEnvironmentVariable('Path', 'User')

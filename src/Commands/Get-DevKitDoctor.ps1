@@ -24,8 +24,8 @@ function Get-DevKitDoctor {
 
     $Git = Get-Command git -ErrorAction SilentlyContinue
     if ($null -eq $Git) {
-        $Warnings += 'Git was not found in PATH. Plain workspaces still work; Git workspaces and submodules need Git.'
-        Write-Host 'WARN Git was not found in PATH.' -ForegroundColor Yellow
+        $Warnings += 'Git was not found in PATH. DevKit init and setup require Git for the project DevKit repository.'
+        Write-Host 'WARN Git was not found in PATH; init and setup require it.' -ForegroundColor Yellow
     }
     else {
         $GitVersion = (& git --version 2>$null | Select-Object -Last 1)
@@ -95,6 +95,41 @@ function Get-DevKitDoctor {
                 else {
                     $Failures += "Workspace root is missing: '$WorkspaceRoot'."
                     Write-Host ("FAIL Workspace root is missing: {0}" -f $WorkspaceRoot) -ForegroundColor Red
+                }
+
+                $GitSettings = Get-DevKitProjectGitSettings -Config $Config -ConfigPath $ConfigPath
+                if (-not (Test-DevKitProjectGitRepository -ProjectRoot $ProjectRoot)) {
+                    $ProjectGitRoot = Get-DevKitProjectGitRoot -ProjectRoot $ProjectRoot
+                    $Failures += "Project DevKit repository is missing or invalid: '$ProjectGitRoot'."
+                    Write-Host ("FAIL Project DevKit repository is missing or invalid: {0}" -f $ProjectGitRoot) -ForegroundColor Red
+                }
+                else {
+                    $ProjectGitRoot = Get-DevKitProjectGitRoot -ProjectRoot $ProjectRoot
+                    Write-Host ("OK  DevKit Git: {0} (mode: {1})" -f $ProjectGitRoot, $GitSettings.Mode) -ForegroundColor Green
+                    $MissingIgnores = @(Get-DevKitProjectGitIgnoreMissing -RepositoryPath $ProjectGitRoot)
+                    if ($MissingIgnores.Count -gt 0) {
+                        $Failures += "Project DevKit .gitignore is missing: $($MissingIgnores -join ', ')."
+                        Write-Host ("FAIL Project DevKit .gitignore is missing: {0}" -f ($MissingIgnores -join ', ')) -ForegroundColor Red
+                    }
+                    $GitStatusText = Get-DevKitProjectGitStatusText -ProjectRoot $ProjectRoot
+                    if (-not [string]::IsNullOrWhiteSpace($GitStatusText)) {
+                        $Warnings += 'Project DevKit repository has uncommitted changes.'
+                        Write-Host 'WARN Project DevKit repository has uncommitted changes.' -ForegroundColor Yellow
+                    }
+                }
+
+                $Maintainer = Get-DevKitMaintainerSettings -Config $Config
+                if (-not [string]::IsNullOrWhiteSpace($Maintainer.CoreRepository)) {
+                    $CorePath = Resolve-DevKitProjectPath -Value $Maintainer.CoreRepository -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
+                    if (-not (Test-Path -LiteralPath $CorePath -PathType Container)) {
+                        $Warnings += 'maintainer.coreRepository points to a missing directory.'
+                        Write-Host 'WARN maintainer.coreRepository points to a missing directory.' -ForegroundColor Yellow
+                    }
+                }
+                $ReportTarget = Resolve-DevKitReportTarget -ProjectRoot $ProjectRoot -Config $Config
+                if ($ReportTarget.Kind -eq 'path' -and -not $ReportTarget.Exists) {
+                    $Warnings += 'maintainer.reportTarget points to a missing local path.'
+                    Write-Host 'WARN maintainer.reportTarget points to a missing local path.' -ForegroundColor Yellow
                 }
             }
             catch {

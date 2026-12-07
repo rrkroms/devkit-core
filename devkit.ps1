@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('init', 'setup', 'validate', 'doctor', 'version', 'help')]
+    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'report', 'version', 'help')]
     [string]$Command = 'help',
 
     [string]$Path = (Get-Location).Path,
@@ -28,7 +28,22 @@ param(
 
     [switch]$DryRun,
 
-    [switch]$SkipValidate
+    [switch]$SkipValidate,
+
+    [string]$GitArgumentsJson,
+
+    [switch]$Approve,
+
+    [ValidateSet('agent-failure', 'capability-gap', 'setup-failure', 'validation-failure', 'test-failure', 'other')]
+    [string]$ReportKind = 'agent-failure',
+
+    [string]$ReportCommand,
+
+    [int]$ReportExitCode = 0,
+
+    [string]$ReportReasonCode,
+
+    [string[]]$ReportCounts = @()
 )
 
 Set-StrictMode -Version Latest
@@ -49,6 +64,8 @@ function Show-DevKitHelp {
     Write-Host '  devkit.ps1 setup    -Path <project> [options]'
     Write-Host '  devkit.ps1 validate -Path <project>'
     Write-Host '  devkit.ps1 doctor   [-Path <project>]'
+    Write-Host '  devkit.ps1 git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
+    Write-Host '  devkit.ps1 report   -Path <project> [-ReportKind <kind>] [-ReportCommand <token>]'
     Write-Host '  devkit.ps1 version'
     Write-Host ''
     Write-Host 'Init options:'
@@ -64,6 +81,22 @@ function Show-DevKitHelp {
     Write-Host '  -Force                     Replace existing non-link paths after backup'
     Write-Host '  -DryRun                    Print the plan without changing files'
     Write-Host '  -SkipValidate              Do not run validation after setup'
+    Write-Host ''
+    Write-Host 'Git gateway:'
+    Write-Host '  -GitArgumentsJson <json>   JSON array of Git arguments, for example ''["status"]'''
+    Write-Host '  -Approve                   Approve one scoped Git write for this invocation'
+    Write-Host '  devkit-git.ps1             Direct wrapper, for example:'
+    Write-Host '    devkit-git.ps1 --devkit-project . status'
+    Write-Host '    devkit-git.ps1 --devkit-project . --devkit-approve commit -m "message"'
+    Write-Host ''
+    Write-Host 'Reports:'
+    Write-Host '  -ReportKind <kind>         agent-failure | capability-gap | setup-failure'
+    Write-Host '                             validation-failure | test-failure | other'
+    Write-Host '  -ReportCommand <token>     Command name only, for example validate'
+    Write-Host '  -ReportExitCode <number>   Exit code to record'
+    Write-Host '  -ReportReasonCode <token>  Machine-readable reason code'
+    Write-Host '  -ReportCounts <key=n>      Numeric counts, for example checks=143,failures=2'
+    Write-Host '  Reports are written to .devkit/reports and contain no paths or private data.'
 }
 
 try {
@@ -129,12 +162,72 @@ try {
                 exit 1
             }
         }
+        'git' {
+            $GitArguments = @()
+            if (-not [string]::IsNullOrWhiteSpace($GitArgumentsJson)) {
+                $JsonText = $GitArgumentsJson.Trim()
+                if (-not ($JsonText.StartsWith('[', [System.StringComparison]::Ordinal) -and
+                        $JsonText.EndsWith(']', [System.StringComparison]::Ordinal))) {
+                    throw 'GitArgumentsJson must be a JSON array of Git arguments, for example ["status"].'
+                }
+                try {
+                    $Parsed = $JsonText | ConvertFrom-Json -ErrorAction Stop
+                }
+                catch {
+                    # Windows PowerShell 5.1 running this script with -File strips
+                    # double quotes from command-line arguments, so ["status"]
+                    # arrives as [status]. Accept that common form as well.
+                    if ($JsonText -notmatch '"' -and $JsonText -notmatch "'") {
+                        $Inner = $JsonText.Substring(1, $JsonText.Length - 2).Trim()
+                        if ([string]::IsNullOrWhiteSpace($Inner)) {
+                            $Parsed = @()
+                        }
+                        else {
+                            $Parsed = @()
+                            foreach ($Part in @($Inner -split ',')) {
+                                $Parsed += $Part.Trim()
+                            }
+                        }
+                    }
+                    else {
+                        throw "GitArgumentsJson is not valid JSON. $($_.Exception.Message)"
+                    }
+                }
+                $Items = @($Parsed | Where-Object { $null -ne $_ })
+                foreach ($Item in $Items) {
+                    if ($Item -isnot [string]) {
+                        throw 'GitArgumentsJson must contain only string arguments.'
+                    }
+                }
+                $GitArguments = @($Items | ForEach-Object { [string]$_ })
+            }
+
+            $GitResult = Invoke-DevKitProjectGitCommand `
+                -Path $Path `
+                -ConfigPath $Config `
+                -Arguments $GitArguments `
+                -Approve:$Approve
+            if ($GitResult.ExitCode -ne 0) {
+                exit $GitResult.ExitCode
+            }
+        }
         'version' {
             $VersionPath = Join-Path $PSScriptRoot 'VERSION'
             if (-not (Test-Path -LiteralPath $VersionPath -PathType Leaf)) {
                 throw "VERSION file not found: '$VersionPath'"
             }
             Write-Host ((Get-Content -LiteralPath $VersionPath -Raw).Trim())
+        }
+        'report' {
+            $ProjectRoot = Get-DevKitProjectRoot -Path $Path
+            $ReportPath = Write-DevKitProjectReport `
+                -ProjectRoot $ProjectRoot `
+                -Kind $ReportKind `
+                -Command $ReportCommand `
+                -ExitCode $ReportExitCode `
+                -ReasonCode $ReportReasonCode `
+                -Counts $ReportCounts
+            Write-Host $ReportPath
         }
         'help' {
             Show-DevKitHelp

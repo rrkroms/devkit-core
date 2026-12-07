@@ -29,6 +29,9 @@ function Invoke-DevKitSetup {
     $Tools = Get-DevKitTools -Config $Config
     $OpenCodeEnabled = [bool](Get-DevKitProperty -Object $Tools -Name 'opencode' -Default $true)
     $OpenClaudeEnabled = [bool](Get-DevKitProperty -Object $Tools -Name 'openclaude' -Default $false)
+    $GitSettings = Get-DevKitProjectGitSettings -Config $Config -ConfigPath $ConfigPath
+    $ProjectGitRoot = Get-DevKitProjectGitRoot -ProjectRoot $ProjectRoot
+    $ProjectGitExists = Test-DevKitProjectGitRepository -ProjectRoot $ProjectRoot
 
     if ($DryRun) {
         Write-Host 'DRY RUN - no files will be changed.' -ForegroundColor Cyan
@@ -38,10 +41,12 @@ function Invoke-DevKitSetup {
         Write-Host "  Workspace: $WorkspaceRoot"
         Write-Host "  OpenCode:  $OpenCodeEnabled"
         Write-Host "  OpenClaude:$OpenClaudeEnabled"
+        Write-Host "  DevKit Git:$ProjectGitRoot (mode: $($GitSettings.Mode), initialized: $ProjectGitExists)"
         Write-Host "  Generated: $(Join-Path $ProjectRoot '.devkit/generated')"
         return
     }
 
+    $ProjectGit = Initialize-DevKitProjectGitRepository -ProjectRoot $ProjectRoot -InitialCommit $GitSettings.InitialCommit
     Initialize-DevKitWorkspaceRoot -WorkspaceRoot $WorkspaceRoot -Config $Config
 
     $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot
@@ -117,6 +122,7 @@ function Invoke-DevKitSetup {
     Assert-DevKitFolderTargetConflicts -Folders $Folders -RepositoryPaths $RepositoryPaths -PrivateTargets $PrivateTargets
 
     $RootExcludes = @(
+        '/.devkit',
         '/.devkit/engine',
         '/.devkit/generated',
         '/.devkit/private',
@@ -277,6 +283,14 @@ function Invoke-DevKitSetup {
     }
     if ($GeneratedSecrets) {
         Write-Host "  Secrets file: $GeneratedSecrets (names only)"
+    }
+    Write-Host "  DevKit Git:   $($ProjectGit.RepositoryPath) (mode: $($GitSettings.Mode))"
+    $GitStatusText = Get-DevKitProjectGitStatusText -ProjectRoot $ProjectRoot
+    if ([string]::IsNullOrWhiteSpace($GitStatusText)) {
+        Write-Host '  Git state:    clean' -ForegroundColor Green
+    }
+    else {
+        Write-Host '  Git state:    uncommitted changes; review with devkit-git.ps1 status' -ForegroundColor Yellow
     }
 
     if (-not $SkipValidate) {

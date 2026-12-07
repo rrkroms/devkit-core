@@ -15,6 +15,7 @@
   },
   "agentRouting": {
     "default": "devkit-primary",
+    "project-devkit": "devkit-primary",
     "project-coder": "devkit-primary",
     "backup-coder": "devkit-backup",
     "researcher": "devkit-research",

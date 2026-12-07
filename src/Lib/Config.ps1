@@ -8,9 +8,11 @@ function New-DevKitDefaultConfig {
         [Parameter(Mandatory = $true)][string]$ProjectName,
         [ValidateSet('plain', 'multi-repo', 'superproject', 'mixed')][string]$WorkspaceKind = 'plain',
         [ValidateSet('vendored', 'global')][string]$EngineMode = 'vendored',
-        [string]$EngineVersion = '0.1.0',
+        [string]$EngineVersion = '0.2.0',
         [bool]$OpenCode = $true,
-        [bool]$OpenClaude = $false
+        [bool]$OpenClaude = $false,
+        [string]$CoreRepository = '',
+        [string]$ReportTarget = ''
     )
 
     return [pscustomobject]@{
@@ -27,6 +29,15 @@ function New-DevKitDefaultConfig {
             kind   = $WorkspaceKind
             root   = '.'
             create = $true
+        }
+        git           = [pscustomobject]@{
+            mode          = 'ask'
+            onLimit       = 'ask-user'
+            initialCommit = $true
+        }
+        maintainer    = [pscustomobject]@{
+            coreRepository = $CoreRepository
+            reportTarget   = $ReportTarget
         }
         repositories  = @()
         folders       = @()
@@ -213,6 +224,25 @@ function Test-DevKitConfig {
             }
         }
     }
+
+    $Maintainer = Get-DevKitProperty -Object $Config -Name 'maintainer'
+    if ($null -ne $Maintainer) {
+        $CoreRepository = [string](Get-DevKitProperty -Object $Maintainer -Name 'coreRepository' -Default '')
+        if ($CoreRepository -match '[\x00-\x1f]') {
+            throw "Config '$ConfigPath' has invalid maintainer.coreRepository. Control characters are not allowed."
+        }
+        $ReportTarget = [string](Get-DevKitProperty -Object $Maintainer -Name 'reportTarget' -Default '')
+        if ($ReportTarget -match '[\x00-\x1f]') {
+            throw "Config '$ConfigPath' has invalid maintainer.reportTarget. Control characters are not allowed."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ReportTarget) -and
+            $ReportTarget -match '^[A-Za-z][A-Za-z0-9+.-]*://' -and
+            $ReportTarget -notmatch '^https?://') {
+            throw "Config '$ConfigPath' maintainer.reportTarget must be an http(s) URL or a local path."
+        }
+    }
+
+    $null = Get-DevKitProjectGitSettings -Config $Config -ConfigPath $ConfigPath
 
     return $true
 }

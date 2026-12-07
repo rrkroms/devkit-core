@@ -92,6 +92,8 @@ function Test-DevKitProject {
         throw "Workspace root is missing: '$WorkspaceRoot'"
     }
 
+    $ProjectGit = Assert-DevKitProjectGitRepository -ProjectRoot $ProjectRoot
+
     $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot
     $GeneratedAgents = Join-Path $GeneratedRoot 'AGENTS.md'
     if (-not (Test-Path -LiteralPath $GeneratedAgents -PathType Leaf)) {
@@ -121,8 +123,14 @@ function Test-DevKitProject {
             throw "Generated OpenCode config is missing: '$OpenCodeConfig'"
         }
         $OpenCode = [System.IO.File]::ReadAllText($OpenCodeConfig) | ConvertFrom-Json
-        if ([string](Get-DevKitProperty -Object $OpenCode -Name 'default_agent' -Default '') -ne 'project-coder') {
-            throw "Generated OpenCode config does not select the project-coder agent."
+        if ([string](Get-DevKitProperty -Object $OpenCode -Name 'default_agent' -Default '') -ne 'project-devkit') {
+            throw "Generated OpenCode config does not select the project-devkit agent."
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $OpenCodeRoot 'agents/project-devkit.md') -PathType Leaf)) {
+            throw "Generated OpenCode project-devkit agent is missing."
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $OpenCodeRoot 'agents/project-coder.md') -PathType Leaf)) {
+            throw "Generated OpenCode project-coder agent is missing."
         }
         $Permissions = @(Get-DevKitProperty -Object $OpenCode -Name 'permissions' -Default @())
         $HasExternalAsk = $false
@@ -333,7 +341,7 @@ function Test-DevKitProject {
     }
 
     if (Test-DevKitGitRepository -Path $WorkspaceRoot) {
-        $ManagedRootPaths = @('.devkit/engine', '.devkit/generated', '.devkit/private', '.devkit/state.json', '.devkit/config.local.json', 'AGENTS.md', 'WORKSPACE_CONTEXT.md', '.opencode', '.openclaude')
+        $ManagedRootPaths = @('.devkit', '.devkit/engine', '.devkit/generated', '.devkit/private', '.devkit/state.json', '.devkit/config.local.json', 'AGENTS.md', 'WORKSPACE_CONTEXT.md', '.opencode', '.openclaude')
         foreach ($ManagedPath in $ManagedRootPaths) {
             if (Test-Path -LiteralPath (Join-Path $ProjectRoot $ManagedPath)) {
                 Assert-DevKitIgnored -RepositoryPath $WorkspaceRoot -RelativePath $ManagedPath -Label "Managed root path $ManagedPath"

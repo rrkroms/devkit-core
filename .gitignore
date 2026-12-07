@@ -11,4 +11,5 @@ artifacts/private/
 __pycache__/
 *.py[cod]
 /.devkit/
+/reports/
 *.tmp

@@ -15,12 +15,21 @@ does not keep a list of projects anywhere else.
   },
   "engine": {
     "mode": "vendored",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "workspace": {
     "kind": "multi-repo",
     "root": ".",
     "create": true
+  },
+  "git": {
+    "mode": "ask",
+    "onLimit": "ask-user",
+    "initialCommit": true
+  },
+  "maintainer": {
+    "coreRepository": "C:/tools/devkit-core",
+    "reportTarget": "C:/tools/devkit-core/reports/inbox"
   },
   "repositories": [
     {
@@ -106,6 +115,47 @@ is set.
 The project root contains `.devkit/`. The workspace root is where repositories,
 `AGENTS.md`, `WORKSPACE_CONTEXT.md`, `.opencode/` and `.openclaude/` are placed.
 They are the same directory unless `workspace.root` points elsewhere.
+
+### `git`
+
+Controls the project DevKit Git gateway. The `.devkit` repository is always
+created; this section controls how commands run.
+
+| Field | Required | Rules |
+|---|---|---|
+| `mode` | no | `manual`, `ask` or `auto`. Default `ask` |
+| `onLimit` | no | `ask-user` or `report`. Default `ask-user` |
+| `initialCommit` | no | Create the first DevKit commit when the repository is empty. Default `true` |
+
+`manual` runs read commands and prints writes for the user to run. `ask` runs
+reads and requires approval for every write, remote or destructive action.
+`auto` runs routine writes, but remote, destructive, credential, submodule and
+force operations still require approval. See `docs/COMMANDS.md` for the full
+policy.
+
+`onLimit: "report"` writes a sanitized capability report to
+`.devkit/reports/` when the gateway denies a command. It does not write a report
+for an approval-required command or for a command that remains approvable.
+
+### `maintainer`
+
+Records where the universal `devkit-core` source lives and where sanitized
+reports should go.
+
+| Field | Required | Rules |
+|---|---|---|
+| `coreRepository` | no | Absolute path or a path relative to the project root. Empty is allowed |
+| `reportTarget` | no | Local path or `http(s)` URL. Empty is allowed |
+
+`init` records the source checkout used for installation in `coreRepository`
+when the engine is not running from a vendored copy. If the value is empty, the
+`DEVKIT_CORE_REPOSITORY` environment variable is used when set.
+
+`reportTarget` defaults to `<coreRepository>/reports/inbox` when the recorded
+core repository is a Git checkout. It can also be a local `devkit-core` path or
+an HTTPS issue URL. If the configured local target is missing, the project
+DevKit agent asks the user for the correct location and saves it in this field.
+Reports are always created locally first; sending is a separate user decision.
 
 ### `repositories`
 
@@ -235,6 +285,27 @@ All fields are optional.
 | `opencode` | `true` | Generate `.opencode/` and link it at the workspace root |
 | `openclaude` | `false` | Generate `.openclaude/` and link it at the workspace root |
 
+### Project DevKit repository
+
+`.devkit` is always its own Git repository. The engine writes
+`.devkit/.gitignore` with these entries:
+
+```text
+/engine/
+/generated/
+/mounts/
+/state.json
+/config.local.json
+/backups/
+/reports/git.log
+/reports/*.tmp
+```
+
+The repository tracks `config.json`, `profile/`, `private/`, local `*.md`
+reports and `.gitignore`. The parent project excludes `/.devkit` as a whole
+through `.git/info/exclude`. DevKit never adds `.devkit` content to a tracked
+`.gitignore` in the parent.
+
 ## Placeholders
 
 Paths may contain these placeholders:
@@ -260,6 +331,12 @@ placeholders and unset environment variables are errors.
 - `engine.mode` is not `vendored` or `global`.
 - `engine.version` is missing or differs from the installed engine.
 - `workspace.kind` is not one of the supported values.
+- `git.mode` is not `manual`, `ask` or `auto`.
+- `git.onLimit` is not `ask-user` or `report`.
+- `git.initialCommit` is not a boolean.
+- `maintainer.coreRepository` or `maintainer.reportTarget` contains a control
+  character.
+- `maintainer.reportTarget` uses a non-HTTP URL scheme.
 - A repository id or path is duplicated.
 - A repository id is not lowercase kebab-case.
 - A repository kind is not supported.
@@ -278,9 +355,9 @@ placeholders and unset environment variables are errors.
 
 Do not commit machine-specific values into `.devkit/config.json`. Use
 `.devkit/config.local.json` for local overrides and `${env:NAME}` placeholders
-for values that must come from the environment. DevKit excludes both
-`.devkit/config.local.json` and `.devkit/state.json` from Git when the project
-is a repository.
+for values that must come from the environment. DevKit excludes
+`.devkit/config.local.json` and `.devkit/state.json` from the project DevKit
+repository. The parent project excludes `/.devkit` as a whole.
 
 The backup root defaults to `%USERPROFILE%\.devkit\backups`. Set the
 `DEVKIT_BACKUP_ROOT` environment variable to override it.

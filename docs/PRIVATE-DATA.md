@@ -34,13 +34,17 @@ exclude when it is inside the workspace.
 The generated OpenCode config denies edits under the docs target. Private docs
 remain readable so agents can use them as context, but they cannot be changed.
 
-Place private docs under `.devkit/private/docs`, which is excluded from Git.
-Never move them into a tracked public directory.
+Place private docs under `.devkit/private/docs`. The product repository never
+sees them because its local exclude contains `/.devkit`. The project DevKit
+repository tracks `.devkit/private/`, so the data stays versioned privately,
+separate from every product repository. Never move private docs into a tracked
+product directory.
 
 When `init` enables private docs, it also moves the project context file to
 `.devkit/private/context/CONTEXT.md` and points `instructions.context` there.
-Both paths are inside `.devkit/private/`, so the context is excluded from Git.
-Use the same path when writing the config by hand:
+Both paths are inside `.devkit/private/`, so product Git never sees them; the
+DevKit repository tracks them privately. Use the same path when writing the
+config by hand:
 
 ```json
 "instructions": {
@@ -130,12 +134,30 @@ Example local exclude:
 
 ```text
 # DevKit local builder paths (managed by devkit.ps1)
+/.devkit
 /.devkit/private/
 /docs/private/
 /.devkit/mounts/research/
 ```
 
 If a private target is outside the workspace root, no exclude is needed.
+
+## Collecting private data
+
+The project DevKit agent may copy private project data into `.devkit/private/`
+only when the user asks. It must follow this order:
+
+1. Check the source with the product repository's own Git status. If the file is
+   tracked, staged, modified or otherwise dirty, stop and ask the user.
+2. Copy the data into `.devkit/private/`. Never move it first.
+3. Compute a SHA-256 hash of the source and the copy and compare them.
+4. Commit the copy through the DevKit Git gateway.
+5. Only after the commit exists, ask the user for permission to delete the
+   original.
+
+Never delete a tracked or dirty file. Never use `-Force` or recursive deletion
+without a separate, explicit approval. Never copy secrets, credentials, raw
+uploads or restricted data into `.devkit/`.
 
 ## Threat notes
 
@@ -145,5 +167,6 @@ If a private target is outside the workspace root, no exclude is needed.
   edits does not prevent disclosure.
 - Do not put restricted data in a prompt, fixture, log or model context.
 - The engine does not scan private data for malware or personal information.
-- Removing `.devkit/` removes the links and generated files. It does not remove
-  the private sources or dataset mounts.
+- Removing `.devkit/` removes the links, generated files and any data stored
+  under `.devkit/private/`. It does not remove external dataset mounts or
+  private sources kept outside the project.

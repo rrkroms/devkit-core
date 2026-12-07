@@ -26,7 +26,7 @@ function Copy-DevKitEnginePayload {
     }
     New-Item -ItemType Directory -Path $DestinationRoot -Force | Out-Null
 
-    foreach ($ItemName in @('devkit.ps1', 'VERSION', 'src', 'templates', 'docs')) {
+    foreach ($ItemName in @('devkit.ps1', 'devkit-git.ps1', 'VERSION', 'src', 'templates', 'docs')) {
         $SourcePath = Join-Path $SourceRoot $ItemName
         if (-not (Test-Path -LiteralPath $SourcePath)) {
             throw "Engine payload item is missing: '$SourcePath'"
@@ -53,12 +53,27 @@ function Initialize-DevKitProject {
         [switch]$Force
     )
 
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        throw 'Git is required for the project DevKit repository. Install Git and rerun devkit init.'
+    }
+
     if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
         New-Item -ItemType Directory -Path $Path -Force | Out-Null
     }
     $ProjectRoot = Get-DevKitProjectRoot -Path $Path
     $DevKitDir = Join-Path $ProjectRoot '.devkit'
     $ConfigPath = Join-Path $DevKitDir 'config.json'
+
+    $ExistingMaintainer = $null
+    if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+        try {
+            $ExistingConfig = [System.IO.File]::ReadAllText($ConfigPath) | ConvertFrom-Json -ErrorAction Stop
+            $ExistingMaintainer = Get-DevKitProperty -Object $ExistingConfig -Name 'maintainer'
+        }
+        catch {
+            $ExistingMaintainer = $null
+        }
+    }
 
     if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
         if (-not $Force) {
@@ -141,6 +156,35 @@ function Initialize-DevKitProject {
     }
 
     $EngineVersion = ((Get-Content -LiteralPath (Join-Path $script:DevKitSourceRoot 'VERSION') -Raw).Trim())
+
+    $CoreRepository = ''
+    $ReportTarget = ''
+    if ($null -ne $ExistingMaintainer) {
+        $CoreRepository = [string](Get-DevKitProperty -Object $ExistingMaintainer -Name 'coreRepository' -Default '')
+        $ReportTarget = [string](Get-DevKitProperty -Object $ExistingMaintainer -Name 'reportTarget' -Default '')
+    }
+
+    if ([string]::IsNullOrWhiteSpace($CoreRepository)) {
+        $SourceRoot = Get-DevKitNormalizedPath -Path $script:DevKitSourceRoot
+        $SourceParent = Split-Path -Parent $SourceRoot
+        $SourceParentName = Split-Path -Leaf $SourceParent
+        $SourceIsVendoredEngine = ((Split-Path -Leaf $SourceRoot) -eq 'engine') -and ($SourceParentName -eq '.devkit')
+        if (-not $SourceIsVendoredEngine) {
+            $CoreRepository = $SourceRoot
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($CoreRepository)) {
+        $EnvironmentCore = [System.Environment]::GetEnvironmentVariable('DEVKIT_CORE_REPOSITORY')
+        if (-not [string]::IsNullOrWhiteSpace($EnvironmentCore)) {
+            $CoreRepository = Get-DevKitNormalizedPath -Path $EnvironmentCore
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($ReportTarget) -and -not [string]::IsNullOrWhiteSpace($CoreRepository)) {
+        if (Test-Path -LiteralPath (Join-Path $CoreRepository '.git')) {
+            $ReportTarget = Join-Path $CoreRepository 'reports/inbox'
+        }
+    }
+
     $Config = New-DevKitDefaultConfig `
         -ProjectId $ProjectId `
         -ProjectName $ProjectName `
@@ -148,7 +192,9 @@ function Initialize-DevKitProject {
         -EngineMode $EngineMode `
         -EngineVersion $EngineVersion `
         -OpenCode $OpenCode `
-        -OpenClaude $OpenClaude
+        -OpenClaude $OpenClaude `
+        -CoreRepository $CoreRepository `
+        -ReportTarget $ReportTarget
 
     if ($EnableDocs) {
         $Config.instructions.context = $ContextRelativePath
@@ -168,14 +214,11 @@ function Initialize-DevKitProject {
         Copy-DevKitEnginePayload -SourceRoot $script:DevKitSourceRoot -DestinationRoot $EngineDestination -Force:$Force
     }
 
+    $GitSettings = Get-DevKitProjectGitSettings -Config $Config -ConfigPath $ConfigPath
+    $ProjectGit = Initialize-DevKitProjectGitRepository -ProjectRoot $ProjectRoot -InitialCommit $GitSettings.InitialCommit
+
     if (Test-DevKitGitRepository -Path $ProjectRoot) {
-        $ExcludeEntries = @(
-            '/.devkit/engine',
-            '/.devkit/generated',
-            '/.devkit/private',
-            '/.devkit/state.json',
-            '/.devkit/config.local.json'
-        )
+        $ExcludeEntries = @('/.devkit')
         $ExcludePath = Add-DevKitGitExcludeEntries -RepositoryPath $ProjectRoot -Entries $ExcludeEntries
         if ($ExcludePath) {
             Write-Host "Updated local Git excludes: $ExcludePath" -ForegroundColor Green
@@ -185,6 +228,13 @@ function Initialize-DevKitProject {
     Write-Host "Initialized project '$ProjectId' at $ProjectRoot" -ForegroundColor Green
     Write-Host "  Config: $ConfigPath"
     Write-Host "  Engine: $EngineMode"
+    Write-Host "  DevKit Git: $($ProjectGit.RepositoryPath) (mode: $($GitSettings.Mode))"
+    if (-not [string]::IsNullOrWhiteSpace($CoreRepository)) {
+        Write-Host "  Maintainer: $CoreRepository"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ReportTarget)) {
+        Write-Host "  Reports: $ReportTarget"
+    }
     if ($EnableDocs) {
         Write-Host '  Private docs: .devkit/private/docs -> docs/private'
         Write-Host "  Private context: $ContextRelativePath"
@@ -200,5 +250,7 @@ function Initialize-DevKitProject {
         ProjectRoot = $ProjectRoot
         ConfigPath  = $ConfigPath
         EngineMode  = $EngineMode
+        GitMode     = $GitSettings.Mode
+        GitPath     = $ProjectGit.RepositoryPath
     }
 }
