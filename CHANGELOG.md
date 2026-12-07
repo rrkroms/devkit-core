@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0
+
+- Added the private-data engine: `devkit.ps1 private` with `collect`, `verify`,
+  `prune`, `restore` and `list`.
+- `collect` refuses tracked, dirty and known secret files, copies through a
+  staging directory, verifies SHA-256 hashes, writes
+  `.devkit/private/manifest.json` and commits through the gateway. It never
+  deletes the original.
+- `prune` requires `-Approve`, re-verifies the committed copy and source hash,
+  and deletes the source only after Git records the copy. `restore` is the
+  reverse path.
+- Added `report send` with `local` and `remote` targets. A local send copies the
+  report to `maintainer.reportTarget` or `<maintainer.coreRepository>/reports/inbox`
+  and verifies the SHA-256 hash. A remote send prepares a sanitized `.issue.md`
+  body and prints the URL without posting.
+- Added `maintainer.reportRemote` for the optional `devkit-core` issue URL.
+- Added `report list` and `-ReportAction` to the `report` command.
+- The bootstrap installer records its source in `.devkit-core-source`, and
+  `init` uses that marker when `maintainer.coreRepository` is empty.
+- The `project-devkit` agent now denies every shell command except the DevKit
+  CLI and the Git gateway.
+- Added private-manifest validation to `validate`.
+- Updated documentation for private data, report sending and the shell boundary.
+
 ## 0.2.0
 
 - Added a mandatory project DevKit Git repository at `.devkit/` for every

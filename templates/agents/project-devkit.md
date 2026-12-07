@@ -10,7 +10,7 @@ permissions:
     effect: allow
   - action: shell
     resource: "*"
-    effect: ask
+    effect: deny
   - action: shell
     resource: "git *"
     effect: deny
@@ -31,6 +31,9 @@ permissions:
     effect: allow
   - action: shell
     resource: "*devkit.ps1 doctor*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.ps1 private*"
     effect: allow
   - action: shell
     resource: "*devkit.ps1 report*"
@@ -66,12 +69,16 @@ of any product repository.
    `AGENTS.md`.
 2. Read the target repository profiles under `.devkit/profile/repos/<id>/` when a
    task touches a product repository boundary.
-3. Read `maintainer.coreRepository` and `maintainer.reportTarget` from the
-   config before working with reports.
+3. Read `maintainer.coreRepository`, `maintainer.reportTarget` and
+   `maintainer.reportRemote` from the config before working with reports.
 
 Never edit product files, product repository Git state or product repository
 history. If a request needs a product change, report it to the user and let the
 project coding agent handle it.
+
+The harness denies every shell command except the DevKit CLI and the Git
+gateway. If a command is denied, ask the user; never bypass the harness with an
+alias, full path, interpreter, `cmd /c`, `powershell -Command` or another tool.
 
 ## Project DevKit Git
 
@@ -114,20 +121,32 @@ repository `.gitignore` already excludes them.
 
 ## Private data collection
 
-Collect private project data only when the user asks and only when it is not
-already tracked or dirty in a product repository.
+Use the private data engine. It refuses tracked, dirty and secret files, copies
+with a SHA-256 check, writes `.devkit/private/manifest.json`, and commits through
+the gateway. It never deletes the original during collection.
 
-1. Check the source with the product repository's own Git status. If the file is
-   tracked, staged, modified or otherwise dirty, stop and ask the user.
-2. Copy, never move, the data into `.devkit/private/` in the configured layout.
-3. Compute a SHA-256 hash of the source and the copy and compare them.
-4. Commit the copy through the gateway.
-5. Only after the commit exists, ask the user for permission to delete the
-   original.
+1. Ask the user which file or directory to collect.
+2. Run:
 
-Never delete first. Never delete a tracked or dirty file. Never use `-Force` or
-recursive deletion without a separate, explicit approval. Never copy secrets,
-credentials, raw uploads or restricted data into `.devkit/`.
+   ```powershell
+   devkit.ps1 private -Path <project> -PrivateAction collect `
+     -PrivateSource <path> [-PrivateDestination <path>] -Approve
+   ```
+
+   The command copies, hashes, records the manifest and commits. Without
+   `-Approve` the copy and manifest are written but the commit waits; review it
+   and rerun with `-Approve`.
+3. Show the manifest entry id, source, destination and hash.
+4. `private prune` is a separate user decision. Run it with `-PrivateId <id>` or
+   `-PrivateAll` and `-Approve` only after the copy is committed and the user
+   agrees. It re-hashes the copy, verifies it is tracked and clean, re-hashes the
+   source, then deletes the source.
+5. `private restore -PrivateId <id> -Approve` copies the committed file back and
+   refuses to overwrite an existing source.
+6. `private verify` checks every manifest entry.
+
+Never delete first. Never delete a tracked or dirty file. Never use `-Force`.
+Never collect secrets, credentials, raw uploads or restricted data.
 
 ## Reports
 
@@ -142,18 +161,27 @@ devkit.ps1 report -Path <project> -ReportKind capability-gap `
 
 A report contains only engine metadata, command tokens, exit codes, reason codes
 and numeric counts. Never add paths, project names, repository names, URLs,
-secrets, file contents or free-form text.
+secrets, file contents or free-form text. List local reports with
+`-ReportAction list`.
 
-Use `maintainer.reportTarget` as the send target. If it is empty, or a configured
-local path does not exist, ask the user for the `devkit-core` repository path or
-issue URL, save the choice in `.devkit/config.json`, run `devkit setup`, and
+Send a report only when the user asks. `report send` requires `-Approve` and has
+two targets:
+
+- `-SendTarget local` copies the report to the configured local target
+  (`maintainer.reportTarget`, or `<maintainer.coreRepository>/reports/inbox`),
+  verifies the SHA-256 hash and prints the destination.
+- `-SendTarget remote` uses `maintainer.reportRemote` (or an http(s)
+  `maintainer.reportTarget`), writes a sanitized `.issue.md` body next to the
+  report and prints the URL. It never posts or uploads; the user submits it.
+
+If no target is configured, ask the user for the `devkit-core` checkout path or
+issue URL, save it in `.devkit/config.json` (`maintainer.coreRepository`,
+`maintainer.reportTarget` or `maintainer.reportRemote`), run `devkit setup`, and
 commit the config through the gateway.
 
 Sending is a separate user decision. Never upload, paste or copy a report to a
-remote service without asking. For a local target, copy the report into the
-configured target directory itself, verify the SHA-256 hash and tell the user the
-path. For an issue URL, give the user the local report path and the target URL;
-do not create the issue unless the user explicitly asks.
+remote service without asking. Do not create the issue unless the user explicitly
+asks.
 
 ## Routine maintenance
 

@@ -27,6 +27,8 @@ devkit.ps1 init -Path C:\dev\my-project
 | `-PrivateData` | `none` | Comma-separated `docs`, `datasets`, `secrets` or `none` |
 | `-NoOpenCode` | off | Do not enable OpenCode in the config |
 | `-OpenClaude` | off | Enable OpenClaude in the config |
+| `-CoreRepository` | recorded automatically | Override the `devkit-core` checkout recorded for reports |
+| `-ReportRemote` | empty | Record the `devkit-core` issue URL for remote report preparation |
 | `-Force` | off | Replace an existing config, engine and DevKit repository content |
 
 `init` refuses to overwrite an existing config or engine without `-Force`. It
@@ -37,7 +39,8 @@ creates the project directory when it does not exist. Git is required.
 - Creates `.devkit` as a Git repository with `.gitignore`.
 - Sets local `user.name` and `user.email` only when the repository has none.
 - Creates the initial commit when `git.initialCommit` is `true` (default).
-- Records `maintainer.coreRepository` and `maintainer.reportTarget`.
+- Records `maintainer.coreRepository`, `maintainer.reportTarget` and
+  `maintainer.reportRemote`.
 - Adds `/.devkit` to the parent repository's `.git/info/exclude` when the parent
   is a Git repository.
 
@@ -193,18 +196,64 @@ Exit code `3` means approval is required. Exit code `4` means the gateway
 denied the command. Rerun with `-Approve` or `--devkit-approve` only after the
 user agrees to the exact action.
 
+## `private`
+
+Moves project data into the DevKit repository with a copy, hash, commit and
+separate deletion. The manifest is `.devkit/private/manifest.json`.
+
+```powershell
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction collect `
+  -PrivateSource notes/research.md -Approve
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction verify
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction prune `
+  -PrivateId <id> -Approve
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction restore `
+  -PrivateId <id> -Approve
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction list
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-PrivateAction` | `list` | `collect`, `verify`, `prune`, `restore` or `list` |
+| `-PrivateSource` | empty | File or directory inside the project |
+| `-PrivateDestination` | `collected/<name>` | Relative destination under `.devkit/private` |
+| `-PrivateId` | empty | Manifest entry id for `verify`, `prune` or `restore` |
+| `-PrivateAll` | off | Select every collected entry for `prune` |
+| `-Approve` | off | Approve the copy commit, prune or restore |
+
+`collect` refuses tracked files, dirty files, path escapes outside the project
+or `.devkit/private`, links, `.git` metadata, `.devkit` content and known secret
+file names such as `.env`, private keys and credential stores. It copies into a
+staging directory, compares SHA-256 hashes, writes the manifest, commits through
+the gateway and leaves the original in place.
+
+`prune` requires `-Approve`. It re-hashes the committed copy, verifies that Git
+tracks it and it is clean, re-hashes the source, then deletes the source. It
+refuses to delete a changed, tracked or dirty source.
+
+`restore` copies a pruned entry back and refuses to overwrite an existing source.
+`verify` checks every manifest entry or one `-PrivateId`.
+
 ## `report`
 
-Writes a sanitized local report for the `devkit-core` maintainer.
+Writes a sanitized local report for the `devkit-core` maintainer, lists local
+reports, or prepares an approved send.
 
 ```powershell
 devkit.ps1 report -Path C:\dev\my-project -ReportKind capability-gap `
   -ReportCommand git -ReportExitCode 4 -ReportReasonCode option-denied `
   -ReportCounts checks=1
+devkit.ps1 report -Path C:\dev\my-project -ReportAction list
+devkit.ps1 report -Path C:\dev\my-project -ReportAction send `
+  -ReportPath C:\dev\my-project\.devkit\reports\<report>.md `
+  -SendTarget local -Approve
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
+| `-ReportAction` | `write` | `write`, `send` or `list` |
+| `-ReportPath` | empty | Local report file for `send` |
+| `-SendTarget` | `local` | `local` or `remote` |
 | `-ReportKind` | `agent-failure` | `agent-failure`, `capability-gap`, `setup-failure`, `validation-failure`, `test-failure` or `other` |
 | `-ReportCommand` | empty | Lowercase command token such as `validate` or `git` |
 | `-ReportExitCode` | `0` | Exit code to record |
@@ -223,10 +272,18 @@ Anything that does not match a lowercase token or `key=number` is replaced with
 `unsupported`. Reports never contain project paths, project or repository names,
 file paths, URLs, credentials, file contents or free-form text.
 
-Creating a report is local only. Sending it is a separate user decision.
-`maintainer.reportTarget` selects the local `devkit-core` inbox or an HTTPS
-issue URL. If it is empty or missing, the project DevKit agent asks the user and
-saves the choice in the config.
+Creating a report is local only. Sending it is a separate user decision and
+requires `-Approve`. Both targets are always available when configured:
+
+- `local` copies the report to `maintainer.reportTarget`, or to
+  `<maintainer.coreRepository>/reports/inbox` when no local target is set. It
+  verifies the SHA-256 hash and refuses to overwrite a different report.
+- `remote` uses `maintainer.reportRemote`, or an `http(s)`
+  `maintainer.reportTarget`. It writes a sanitized `.issue.md` body next to the
+  local report and prints the URL. It never posts or uploads.
+
+If no target is configured, the project DevKit agent asks the user for the
+`devkit-core` checkout path or issue URL and saves it in the config.
 
 ## `version`
 

@@ -29,9 +29,10 @@ then self-contained and does not depend on the clone. If the target directory
 does not exist, `init` creates it.
 
 The installation records the `devkit-core` checkout in
-`maintainer.coreRepository` when the engine runs from a source checkout. When
-the engine was installed from a copy or a global install, the value stays empty
-and can be set by hand or with `DEVKIT_CORE_REPOSITORY`.
+`maintainer.coreRepository` when the engine runs from a source checkout. A
+global or copied install records its source in `.devkit-core-source`, and `init`
+uses that marker as a fallback. The value can also be set by hand or with
+`DEVKIT_CORE_REPOSITORY`.
 
 ### Global mode (opt-in)
 
@@ -262,10 +263,14 @@ A report contains only engine metadata, command tokens, exit codes, reason codes
 and numeric counts. It contains no project path, project name, repository name,
 file path, URL, credential, file content or free-form text.
 
-`maintainer.reportTarget` records where an approved report should be sent. The
-default is the local `reports/inbox` directory of the recorded `devkit-core`
-checkout. If the configured target is missing, the project DevKit agent asks the
-user for the `devkit-core` path or issue URL and saves the choice in the config.
+`maintainer.reportTarget` records the local `devkit-core` inbox. When it is
+empty, a local send uses `<maintainer.coreRepository>/reports/inbox`.
+`maintainer.reportRemote` records the optional `devkit-core` issue URL. Both
+targets are offered by `report send`, which requires `-Approve`. A local send
+copies the report and verifies the SHA-256 hash. A remote send prepares a
+sanitized issue body and prints the URL; it never posts. If no target is
+configured, the project DevKit agent asks the user for the `devkit-core` path or
+issue URL and saves the choice in the config.
 
 Creating a report is always local. Sending it is a separate user decision.
 

@@ -82,7 +82,9 @@ function Get-DevKitProjectGitRequiredIgnores {
         '/config.local.json',
         '/backups/',
         '/reports/git.log',
-        '/reports/*.tmp'
+        '/reports/*.tmp',
+        '/private/.staging/',
+        '/private/*.tmp'
     )
 }
 

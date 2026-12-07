@@ -144,20 +144,67 @@ If a private target is outside the workspace root, no exclude is needed.
 
 ## Collecting private data
 
-The project DevKit agent may copy private project data into `.devkit/private/`
-only when the user asks. It must follow this order:
+The project DevKit agent uses the private-data engine. It never deletes first
+and never deletes a tracked or dirty file.
 
-1. Check the source with the product repository's own Git status. If the file is
-   tracked, staged, modified or otherwise dirty, stop and ask the user.
-2. Copy the data into `.devkit/private/`. Never move it first.
-3. Compute a SHA-256 hash of the source and the copy and compare them.
-4. Commit the copy through the DevKit Git gateway.
-5. Only after the commit exists, ask the user for permission to delete the
-   original.
+```powershell
+# Copy, hash and commit; the original stays in place
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction collect `
+  -PrivateSource notes/research.md -Approve
 
-Never delete a tracked or dirty file. Never use `-Force` or recursive deletion
-without a separate, explicit approval. Never copy secrets, credentials, raw
-uploads or restricted data into `.devkit/`.
+# Check every manifest entry
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction verify
+
+# Delete the original only after the copy is committed
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction prune `
+  -PrivateId <id> -Approve
+
+# Put the original back
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction restore `
+  -PrivateId <id> -Approve
+
+devkit.ps1 private -Path C:\dev\my-project -PrivateAction list
+```
+
+`collect` refuses:
+
+- Files tracked by a product repository.
+- Files with uncommitted changes.
+- Paths outside the project or outside `.devkit/private`.
+- Links, `.git` metadata and content already under `.devkit`.
+- Known secret names such as `.env`, `*.pem`, `*.key`, `*.pfx`, `id_rsa` and
+  credential files.
+
+It copies into `.devkit/private/.staging/`, compares the source and staging
+SHA-256 hashes, moves the verified copy into place, writes
+`.devkit/private/manifest.json`, and commits both through the gateway. Without
+`-Approve` the copy and manifest are written but the commit waits; the command
+exits with code `3`.
+
+Each manifest entry records:
+
+```json
+{
+  "id": "62b13a507422",
+  "source": "notes/research.md",
+  "destination": ".devkit/private/collected/research.md",
+  "sha256": "<64 lowercase hex characters>",
+  "size": 5,
+  "collectedAt": "2026-12-07T10:31:09.0000000Z",
+  "status": "collected",
+  "prunedAt": "",
+  "restoredAt": ""
+}
+```
+
+`status` is `collected`, `pruned` or `restored`. `prune` re-hashes the committed
+copy, verifies that Git tracks it and that it is clean, re-hashes the source and
+then deletes the source. `restore` copies a pruned entry back and refuses to
+overwrite an existing source. The manifest is updated and committed after each
+prune or restore.
+
+Never use `-Force` or recursive deletion outside these commands. Never copy
+secrets, credentials, raw uploads or restricted data into `.devkit/`.
 
 ## Threat notes
 

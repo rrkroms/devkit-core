@@ -11,7 +11,7 @@
 Copy an example over `.devkit/config.json` after `init`, adjust the project id,
 name, paths and engine version, then run `setup`.
 
-The examples use `"engine": { "version": "0.2.0" }`. Replace that value with
+The examples use `"engine": { "version": "0.3.0" }`. Replace that value with
 the version printed by `devkit.ps1 version`.
 
 `plain/config.json` shows the optional `git` and `maintainer` sections. When

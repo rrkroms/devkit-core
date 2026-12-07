@@ -8,11 +8,12 @@ function New-DevKitDefaultConfig {
         [Parameter(Mandatory = $true)][string]$ProjectName,
         [ValidateSet('plain', 'multi-repo', 'superproject', 'mixed')][string]$WorkspaceKind = 'plain',
         [ValidateSet('vendored', 'global')][string]$EngineMode = 'vendored',
-        [string]$EngineVersion = '0.2.0',
+        [string]$EngineVersion = '0.3.0',
         [bool]$OpenCode = $true,
         [bool]$OpenClaude = $false,
         [string]$CoreRepository = '',
-        [string]$ReportTarget = ''
+        [string]$ReportTarget = '',
+        [string]$ReportRemote = ''
     )
 
     return [pscustomobject]@{
@@ -38,6 +39,7 @@ function New-DevKitDefaultConfig {
         maintainer    = [pscustomobject]@{
             coreRepository = $CoreRepository
             reportTarget   = $ReportTarget
+            reportRemote   = $ReportRemote
         }
         repositories  = @()
         folders       = @()
@@ -239,6 +241,13 @@ function Test-DevKitConfig {
             $ReportTarget -match '^[A-Za-z][A-Za-z0-9+.-]*://' -and
             $ReportTarget -notmatch '^https?://') {
             throw "Config '$ConfigPath' maintainer.reportTarget must be an http(s) URL or a local path."
+        }
+        $ReportRemote = [string](Get-DevKitProperty -Object $Maintainer -Name 'reportRemote' -Default '')
+        if ($ReportRemote -match '[\x00-\x1f]') {
+            throw "Config '$ConfigPath' has invalid maintainer.reportRemote. Control characters are not allowed."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ReportRemote) -and $ReportRemote -notmatch '^https?://') {
+            throw "Config '$ConfigPath' maintainer.reportRemote must be an http(s) URL."
         }
     }
 

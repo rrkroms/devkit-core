@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'report', 'version', 'help')]
+    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'private', 'report', 'version', 'help')]
     [string]$Command = 'help',
 
     [string]$Path = (Get-Location).Path,
@@ -34,6 +34,29 @@ param(
 
     [switch]$Approve,
 
+    [ValidateSet('collect', 'verify', 'prune', 'restore', 'list')]
+    [string]$PrivateAction = 'list',
+
+    [string]$PrivateSource,
+
+    [string]$PrivateDestination,
+
+    [string]$PrivateId,
+
+    [switch]$PrivateAll,
+
+    [string]$CoreRepository,
+
+    [string]$ReportRemote,
+
+    [ValidateSet('write', 'send', 'list')]
+    [string]$ReportAction = 'write',
+
+    [string]$ReportPath,
+
+    [ValidateSet('local', 'remote')]
+    [string]$SendTarget = 'local',
+
     [ValidateSet('agent-failure', 'capability-gap', 'setup-failure', 'validation-failure', 'test-failure', 'other')]
     [string]$ReportKind = 'agent-failure',
 
@@ -65,7 +88,8 @@ function Show-DevKitHelp {
     Write-Host '  devkit.ps1 validate -Path <project>'
     Write-Host '  devkit.ps1 doctor   [-Path <project>]'
     Write-Host '  devkit.ps1 git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
-    Write-Host '  devkit.ps1 report   -Path <project> [-ReportKind <kind>] [-ReportCommand <token>]'
+    Write-Host '  devkit.ps1 private  -Path <project> -PrivateAction <action> [options]'
+    Write-Host '  devkit.ps1 report   -Path <project> [-ReportAction write|send|list] [options]'
     Write-Host '  devkit.ps1 version'
     Write-Host ''
     Write-Host 'Init options:'
@@ -76,6 +100,8 @@ function Show-DevKitHelp {
     Write-Host '  -PrivateData <list>        docs,datasets,secrets,none (comma separated)'
     Write-Host '  -NoOpenCode                Do not generate OpenCode config'
     Write-Host '  -OpenClaude                Generate OpenClaude config'
+    Write-Host '  -CoreRepository <path>     Override the recorded devkit-core checkout'
+    Write-Host '  -ReportRemote <url>        Record the devkit-core issue URL'
     Write-Host ''
     Write-Host 'Setup options:'
     Write-Host '  -Force                     Replace existing non-link paths after backup'
@@ -89,7 +115,18 @@ function Show-DevKitHelp {
     Write-Host '    devkit-git.ps1 --devkit-project . status'
     Write-Host '    devkit-git.ps1 --devkit-project . --devkit-approve commit -m "message"'
     Write-Host ''
+    Write-Host 'Private data:'
+    Write-Host '  -PrivateAction <action>    collect | verify | prune | restore | list'
+    Write-Host '  -PrivateSource <path>      Source file or directory inside the project'
+    Write-Host '  -PrivateDestination <path> Relative destination under .devkit/private'
+    Write-Host '  -PrivateId <id>            Manifest entry id'
+    Write-Host '  -PrivateAll                Select every collected entry'
+    Write-Host '  -Approve                   Approve the copy commit, prune or restore'
+    Write-Host ''
     Write-Host 'Reports:'
+    Write-Host '  -ReportAction <action>     write (default) | send | list'
+    Write-Host '  -ReportPath <path>         Local report file for send'
+    Write-Host '  -SendTarget <target>       local (default) | remote'
     Write-Host '  -ReportKind <kind>         agent-failure | capability-gap | setup-failure'
     Write-Host '                             validation-failure | test-failure | other'
     Write-Host '  -ReportCommand <token>     Command name only, for example validate'
@@ -129,6 +166,8 @@ try {
                 -PrivateData $Selections `
                 -OpenCode (-not $NoOpenCode) `
                 -OpenClaude ([bool]$OpenClaude) `
+                -CoreRepository $CoreRepository `
+                -ReportRemote $ReportRemote `
                 -Force:$Force
 
             Write-Host ''
@@ -218,16 +257,128 @@ try {
             }
             Write-Host ((Get-Content -LiteralPath $VersionPath -Raw).Trim())
         }
+        'private' {
+            $ProjectRoot = Get-DevKitProjectRoot -Path $Path
+            switch ($PrivateAction) {
+                'collect' {
+                    if ([string]::IsNullOrWhiteSpace($PrivateSource)) {
+                        throw 'Pass -PrivateSource with the file or directory to collect.'
+                    }
+                    $PrivateResult = Invoke-DevKitPrivateCollect `
+                        -ProjectRoot $ProjectRoot `
+                        -Source $PrivateSource `
+                        -Destination $PrivateDestination `
+                        -Approve:$Approve
+                    foreach ($Entry in @($PrivateResult.Entries)) {
+                        Write-Host ("  {0}  {1}  {2}" -f $Entry.id, $Entry.status, $Entry.source)
+                    }
+                    if ($PrivateResult.ExitCode -eq 3) {
+                        Write-Host 'APPROVAL REQUIRED : commit the collected private data.' -ForegroundColor Yellow
+                        Write-Host 'Rerun the same command with -Approve after reviewing the copy.' -ForegroundColor Yellow
+                        exit 3
+                    }
+                    if ($PrivateResult.ExitCode -ne 0) {
+                        throw "The private data commit failed with exit code $($PrivateResult.ExitCode)."
+                    }
+                    Write-Host "Manifest: $($PrivateResult.ManifestPath)"
+                    Write-Host 'Collected and committed. The original files are unchanged.' -ForegroundColor Green
+                }
+                'verify' {
+                    $PrivateResult = Invoke-DevKitPrivateVerify -ProjectRoot $ProjectRoot -Id $PrivateId
+                    foreach ($Result in @($PrivateResult.Results)) {
+                        $Label = if ($Result.Ok) { 'OK  ' } else { 'FAIL' }
+                        Write-Host ("  {0} {1}  {2}  {3}" -f $Label, $Result.Id, $Result.Status, $Result.Destination)
+                    }
+                    if (-not $PrivateResult.Ok) {
+                        throw "$($PrivateResult.Failed) private data entries failed verification."
+                    }
+                    Write-Host 'Private data manifest verified.' -ForegroundColor Green
+                }
+                'prune' {
+                    $PrivateResult = Invoke-DevKitPrivatePrune `
+                        -ProjectRoot $ProjectRoot `
+                        -Id $PrivateId `
+                        -All:$PrivateAll `
+                        -Approve:$Approve
+                    foreach ($Entry in @($PrivateResult.Entries)) {
+                        Write-Host ("  {0}  {1}  {2}" -f $Entry.id, $Entry.status, $Entry.source)
+                    }
+                    if ($PrivateResult.ExitCode -ne 0) {
+                        throw "The private data prune commit failed with exit code $($PrivateResult.ExitCode)."
+                    }
+                    Write-Host 'Original files deleted; committed copies remain in .devkit/private.' -ForegroundColor Green
+                }
+                'restore' {
+                    if ([string]::IsNullOrWhiteSpace($PrivateId)) {
+                        throw 'Pass -PrivateId with the entry to restore.'
+                    }
+                    $PrivateResult = Invoke-DevKitPrivateRestore `
+                        -ProjectRoot $ProjectRoot `
+                        -Id $PrivateId `
+                        -Approve:$Approve
+                    Write-Host ("  {0}  {1}  {2}" -f $PrivateResult.Entry.id, $PrivateResult.Entry.status, $PrivateResult.Entry.source)
+                    if ($PrivateResult.ExitCode -ne 0) {
+                        throw "The private data restore commit failed with exit code $($PrivateResult.ExitCode)."
+                    }
+                    Write-Host 'Private data restored.' -ForegroundColor Green
+                }
+                'list' {
+                    $Entries = @(Get-DevKitPrivateDataList -ProjectRoot $ProjectRoot)
+                    if ($Entries.Count -eq 0) {
+                        Write-Host 'No collected private data.'
+                    }
+                    else {
+                        foreach ($Entry in $Entries) {
+                            Write-Host ("  {0}  {1}  {2}  {3}" -f $Entry.id, $Entry.status, $Entry.size, $Entry.source)
+                        }
+                    }
+                }
+            }
+        }
         'report' {
             $ProjectRoot = Get-DevKitProjectRoot -Path $Path
-            $ReportPath = Write-DevKitProjectReport `
-                -ProjectRoot $ProjectRoot `
-                -Kind $ReportKind `
-                -Command $ReportCommand `
-                -ExitCode $ReportExitCode `
-                -ReasonCode $ReportReasonCode `
-                -Counts $ReportCounts
-            Write-Host $ReportPath
+            switch ($ReportAction) {
+                'write' {
+                    $ReportPath = Write-DevKitProjectReport `
+                        -ProjectRoot $ProjectRoot `
+                        -Kind $ReportKind `
+                        -Command $ReportCommand `
+                        -ExitCode $ReportExitCode `
+                        -ReasonCode $ReportReasonCode `
+                        -Counts $ReportCounts
+                    Write-Host $ReportPath
+                }
+                'list' {
+                    $Reports = @(Get-DevKitReportFiles -ProjectRoot $ProjectRoot)
+                    if ($Reports.Count -eq 0) {
+                        Write-Host 'No local reports.'
+                    }
+                    else {
+                        foreach ($Report in $Reports) {
+                            Write-Host $Report.FullName
+                        }
+                    }
+                }
+                'send' {
+                    if ([string]::IsNullOrWhiteSpace($ReportPath)) {
+                        throw 'Pass -ReportPath with the local report to send.'
+                    }
+                    $SendResult = Send-DevKitProjectReport `
+                        -ProjectRoot $ProjectRoot `
+                        -ReportPath $ReportPath `
+                        -Target $SendTarget `
+                        -Approve:$Approve
+                    if ($SendResult.Target -eq 'local') {
+                        Write-Host "Sent: $($SendResult.Destination)"
+                        Write-Host "SHA-256: $($SendResult.Sha256)"
+                    }
+                    else {
+                        Write-Host "Remote target: $($SendResult.Url)"
+                        Write-Host "Issue body: $($SendResult.IssueBody)"
+                        Write-Host 'Prepared only. Nothing was uploaded or posted.' -ForegroundColor Yellow
+                    }
+                }
+            }
         }
         'help' {
             Show-DevKitHelp

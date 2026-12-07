@@ -15,7 +15,7 @@ does not keep a list of projects anywhere else.
   },
   "engine": {
     "mode": "vendored",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "workspace": {
     "kind": "multi-repo",
@@ -29,7 +29,8 @@ does not keep a list of projects anywhere else.
   },
   "maintainer": {
     "coreRepository": "C:/tools/devkit-core",
-    "reportTarget": "C:/tools/devkit-core/reports/inbox"
+    "reportTarget": "C:/tools/devkit-core/reports/inbox",
+    "reportRemote": ""
   },
   "repositories": [
     {
@@ -146,16 +147,33 @@ reports should go.
 |---|---|---|
 | `coreRepository` | no | Absolute path or a path relative to the project root. Empty is allowed |
 | `reportTarget` | no | Local path or `http(s)` URL. Empty is allowed |
+| `reportRemote` | no | `http(s)` URL. Empty is allowed |
 
 `init` records the source checkout used for installation in `coreRepository`
 when the engine is not running from a vendored copy. If the value is empty, the
-`DEVKIT_CORE_REPOSITORY` environment variable is used when set.
+`DEVKIT_CORE_REPOSITORY` environment variable is used when set. A global or
+copied engine records its install source in `.devkit-core-source`, and `init`
+uses that marker as another fallback.
 
 `reportTarget` defaults to `<coreRepository>/reports/inbox` when the recorded
-core repository is a Git checkout. It can also be a local `devkit-core` path or
-an HTTPS issue URL. If the configured local target is missing, the project
-DevKit agent asks the user for the correct location and saves it in this field.
+core repository is a Git checkout. A local send target is resolved in this
+order: a non-URL `reportTarget`, then `<coreRepository>/reports/inbox`.
+
+`reportRemote` is the optional issue URL of the `devkit-core` repository. A
+remote send target is resolved in this order: `reportRemote`, then an `http(s)`
+`reportTarget`. It is never required.
+
 Reports are always created locally first; sending is a separate user decision.
+`devkit.ps1 report -ReportAction send` always offers both targets:
+
+- `-SendTarget local` copies the report to the local target, verifies the
+  SHA-256 hash and prints the destination. A missing target directory is created
+  only after approval.
+- `-SendTarget remote` writes a sanitized `.issue.md` body next to the local
+  report and prints the URL. It never posts or uploads.
+
+If `maintainer.coreRepository` is missing, a send fails and asks the user to set
+it and run `devkit setup`.
 
 ### `repositories`
 
@@ -299,6 +317,8 @@ All fields are optional.
 /backups/
 /reports/git.log
 /reports/*.tmp
+/private/.staging/
+/private/*.tmp
 ```
 
 The repository tracks `config.json`, `profile/`, `private/`, local `*.md`
@@ -337,6 +357,8 @@ placeholders and unset environment variables are errors.
 - `maintainer.coreRepository` or `maintainer.reportTarget` contains a control
   character.
 - `maintainer.reportTarget` uses a non-HTTP URL scheme.
+- `maintainer.reportRemote` contains a control character or is not an `http(s)`
+  URL.
 - A repository id or path is duplicated.
 - A repository id is not lowercase kebab-case.
 - A repository kind is not supported.

@@ -305,6 +305,13 @@ try {
     Assert-Path -Path (Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md') -Label 'OpenCode project-devkit agent'
     $GeneratedOpenCode = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/generated/opencode/opencode.json')) | ConvertFrom-Json
     Write-Check -Condition ([string]$GeneratedOpenCode.default_agent -eq 'project-devkit') -Message 'OpenCode defaults to the project-devkit agent'
+    $ProjectAgentText = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md'))
+    Write-Check -Condition ($ProjectAgentText -match '(?m)^  - action: shell\r?\n    resource: "\*"\r?\n    effect: deny\r?$') -Message 'project-devkit denies every shell command by default'
+    Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('*devkit.ps1 private*')) -Message 'project-devkit allows the private data command'
+    Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('*devkit.ps1 report*')) -Message 'project-devkit allows the report command'
+    Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('*devkit-git.ps1*')) -Message 'project-devkit allows the Git gateway'
+    $ShellAskRule = [regex]::IsMatch($ProjectAgentText, '(?s)- action: shell\r?\n\s+resource: "[^"]*"\r?\n\s+effect: ask')
+    Write-Check -Condition (-not $ShellAskRule) -Message 'project-devkit has no shell ask rule'
 
     Write-Host ''
     Write-Host 'Test: global engine mode' -ForegroundColor Cyan
@@ -346,6 +353,29 @@ try {
             $env:DEVKIT_HOME = $PreviousDevKitHome
         }
     }
+
+    Write-Host ''
+    Write-Host 'Test: installer source marker' -ForegroundColor Cyan
+    $MarkerHome = Join-Path $TestRoot 'marker-home'
+    $MarkerEngine = Join-Path $MarkerHome 'copied-engine'
+    $MarkerInstallOutput = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $InstallScript -Destination $MarkerEngine 2>&1
+    $MarkerInstallExit = $LASTEXITCODE
+    Write-Check -Condition ($MarkerInstallExit -eq 0) -Message "marker engine install succeeds: $(($MarkerInstallOutput | ForEach-Object { [string]$_ }) -join ' ')"
+    $MarkerPath = Join-Path $MarkerEngine '.devkit-core-source'
+    Assert-Path -Path $MarkerPath -Label 'installer source marker'
+    $MarkerValue = [System.IO.File]::ReadAllText($MarkerPath).Trim()
+    Write-Check -Condition ((Get-DevKitNormalizedPath -Path $MarkerValue) -eq (Get-DevKitNormalizedPath -Path $DevKitRoot)) -Message 'installer marker records the source checkout'
+
+    $MarkerProject = Join-Path $TestRoot 'marker-project'
+    New-Item -ItemType Directory -Path $MarkerProject -Force | Out-Null
+    $MarkerDevKit = Join-Path $MarkerEngine 'devkit.ps1'
+    $MarkerInitOutput = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $MarkerDevKit init -Path $MarkerProject -ProjectId 'marker-project' -EngineMode global 2>&1
+    $MarkerInitExit = $LASTEXITCODE
+    Write-Check -Condition ($MarkerInitExit -eq 0) -Message "marker init succeeds: $(($MarkerInitOutput | ForEach-Object { [string]$_ }) -join ' ')"
+    $MarkerConfig = Get-Content -LiteralPath (Join-Path $MarkerProject '.devkit/config.json') -Raw | ConvertFrom-Json
+    Write-Check -Condition ((Get-DevKitNormalizedPath -Path $MarkerConfig.maintainer.coreRepository) -eq (Get-DevKitNormalizedPath -Path $DevKitRoot)) -Message 'init uses the installer marker for coreRepository'
+    $ExpectedInbox = Join-Path (Get-DevKitNormalizedPath -Path $DevKitRoot) 'reports/inbox'
+    Write-Check -Condition ((Get-DevKitNormalizedPath -Path $MarkerConfig.maintainer.reportTarget) -eq (Get-DevKitNormalizedPath -Path $ExpectedInbox)) -Message 'init records the default local inbox'
 
     Write-Host ''
     Write-Host 'Test: Git repository' -ForegroundColor Cyan
@@ -787,6 +817,222 @@ try {
     $PermissionText = $OpenCodeConfig.permissions | ConvertTo-Json -Depth 5
     Write-Check -Condition ($PermissionText -match 'docs/private/\*\*') -Message 'OpenCode denies edits under private docs'
     Write-Check -Condition ($PermissionText -match '\.devkit/mounts/research/\*\*') -Message 'OpenCode applies dataset access rules'
+
+    Write-Host ''
+    Write-Host 'Test: private data engine' -ForegroundColor Cyan
+    $PrivateEngine = Join-Path $TestRoot 'private-engine-project'
+    New-TestGitRepository -Path $PrivateEngine
+    $PrivateEngineInit = Invoke-DevKit -Arguments @(
+        'init', '-Path', $PrivateEngine,
+        '-ProjectId', 'private-engine-project',
+        '-ProjectName', 'Private Engine Project'
+    )
+    Write-Check -Condition ($PrivateEngineInit.ExitCode -eq 0) -Message "private engine init succeeds: $($PrivateEngineInit.Output)"
+    $PrivateEngineSetup = Invoke-DevKit -Arguments @('setup', '-Path', $PrivateEngine)
+    Write-Check -Condition ($PrivateEngineSetup.ExitCode -eq 0) -Message "private engine setup succeeds: $($PrivateEngineSetup.Output)"
+
+    New-Item -ItemType Directory -Path (Join-Path $PrivateEngine 'notes') -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $PrivateEngine 'notes/research.md'), "research body`n")
+
+    [System.IO.File]::WriteAllText((Join-Path $PrivateEngine 'tracked.txt'), "tracked body`n")
+    Invoke-TestGit -RepositoryPath $PrivateEngine -Arguments @('add', 'tracked.txt') | Out-Null
+    Invoke-TestGit -RepositoryPath $PrivateEngine -Arguments @('-c', 'user.name=DevKit', '-c', 'user.email=devkit@example.invalid', 'commit', '-m', 'Add tracked file') | Out-Null
+    $TrackedCollect = Invoke-DevKit -Arguments @(
+        'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
+        '-PrivateSource', 'tracked.txt', '-Approve'
+    )
+    Write-Check -Condition ($TrackedCollect.ExitCode -ne 0) -Message 'tracked files are refused'
+    Write-Check -Condition ($TrackedCollect.Output -match 'tracked file') -Message 'tracked refusal explains the problem'
+
+    [System.IO.File]::WriteAllText((Join-Path $PrivateEngine '.env'), "TOKEN=1`n")
+    $SecretCollect = Invoke-DevKit -Arguments @(
+        'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
+        '-PrivateSource', '.env', '-Approve'
+    )
+    Write-Check -Condition ($SecretCollect.ExitCode -ne 0) -Message 'secret file names are refused'
+    Write-Check -Condition ($SecretCollect.Output -match 'environment files are secrets') -Message 'secret refusal explains the problem'
+    Remove-Item -LiteralPath (Join-Path $PrivateEngine '.env') -Force
+
+    $OutsidePrivate = Join-Path $TestRoot 'outside-private.txt'
+    [System.IO.File]::WriteAllText($OutsidePrivate, "outside data`n")
+    $OutsideCollect = Invoke-DevKit -Arguments @(
+        'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
+        '-PrivateSource', $OutsidePrivate, '-Approve'
+    )
+    Write-Check -Condition ($OutsideCollect.ExitCode -ne 0) -Message 'sources outside the project are refused'
+    Write-Check -Condition ($OutsideCollect.Output -match 'must be inside the project') -Message 'outside refusal explains the problem'
+
+    $CollectWaiting = Invoke-DevKit -Arguments @(
+        'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
+        '-PrivateSource', 'notes/research.md'
+    )
+    Write-Check -Condition ($CollectWaiting.ExitCode -eq 3) -Message 'private collect waits for the commit approval'
+    $CollectedCopy = Join-Path $PrivateEngine '.devkit/private/collected/research.md'
+    Assert-Path -Path $CollectedCopy -Label 'staged private copy'
+    Assert-Path -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source before approval'
+
+    $Collect = Invoke-DevKit -Arguments @(
+        'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
+        '-PrivateSource', 'notes/research.md', '-Approve'
+    )
+    Write-Check -Condition ($Collect.ExitCode -eq 0) -Message "private collect succeeds: $($Collect.Output)"
+    $ManifestPath = Join-Path $PrivateEngine '.devkit/private/manifest.json'
+    Assert-Path -Path $ManifestPath -Label 'private manifest'
+    Assert-Path -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after collection'
+    $Manifest = [System.IO.File]::ReadAllText($ManifestPath) | ConvertFrom-Json
+    $ManifestEntries = @($Manifest.entries)
+    Write-Check -Condition ($ManifestEntries.Count -eq 1) -Message 'manifest records one private entry'
+    $PrivateEntry = $ManifestEntries[0]
+    Write-Check -Condition ($PrivateEntry.source -eq 'notes/research.md') -Message 'manifest records the source path'
+    Write-Check -Condition ($PrivateEntry.destination -eq '.devkit/private/collected/research.md') -Message 'manifest records the destination path'
+    Write-Check -Condition ($PrivateEntry.sha256 -match '^[0-9a-f]{64}$') -Message 'manifest records a SHA-256 hash'
+    Write-Check -Condition ($PrivateEntry.status -eq 'collected') -Message 'manifest records the collected status'
+    $SourceHash = (Get-FileHash -LiteralPath (Join-Path $PrivateEngine 'notes/research.md') -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Check -Condition ($PrivateEntry.sha256 -eq $SourceHash) -Message 'manifest hash matches the source'
+    $TrackedCopy = Invoke-TestGit -RepositoryPath (Join-Path $PrivateEngine '.devkit') -Arguments @('ls-files', '--', 'private/collected/research.md', 'private/manifest.json')
+    Write-Check -Condition ($TrackedCopy.ExitCode -eq 0 -and @($TrackedCopy.Output).Count -eq 2) -Message 'private copy and manifest are committed'
+    $PrivateEngineStatus = Get-TestGitStatus -RepositoryPath (Join-Path $PrivateEngine '.devkit')
+    Write-Check -Condition ([string]::IsNullOrWhiteSpace($PrivateEngineStatus)) -Message "private engine repository is clean: $PrivateEngineStatus"
+
+    $PrivateVerify = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'verify')
+    Write-Check -Condition ($PrivateVerify.ExitCode -eq 0) -Message "private verify succeeds: $($PrivateVerify.Output)"
+    Write-Check -Condition ($PrivateVerify.Output -match 'verified') -Message 'private verify reports success'
+    $PrivateVerifyOne = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'verify', '-PrivateId', $PrivateEntry.id)
+    Write-Check -Condition ($PrivateVerifyOne.ExitCode -eq 0) -Message 'private verify accepts one entry id'
+    $PrivateList = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'list')
+    Write-Check -Condition ($PrivateList.ExitCode -eq 0 -and $PrivateList.Output -match $PrivateEntry.id) -Message 'private list shows the entry'
+    $PrivateValidate = Invoke-DevKit -Arguments @('validate', '-Path', $PrivateEngine)
+    Write-Check -Condition ($PrivateValidate.ExitCode -eq 0) -Message "validate accepts the private manifest: $($PrivateValidate.Output)"
+    Write-Check -Condition ($PrivateValidate.Output -match 'Private data manifest') -Message 'validate reports the private manifest'
+
+    $ManifestText = [System.IO.File]::ReadAllText($ManifestPath)
+    $TamperedManifest = $ManifestText | ConvertFrom-Json
+    @($TamperedManifest.entries)[0].sha256 = 'abc'
+    [System.IO.File]::WriteAllText($ManifestPath, ($TamperedManifest | ConvertTo-Json -Depth 10))
+    $TamperedValidate = Invoke-DevKit -Arguments @('validate', '-Path', $PrivateEngine)
+    Write-Check -Condition ($TamperedValidate.ExitCode -ne 0) -Message 'validate rejects a bad private hash'
+    Write-Check -Condition ($TamperedValidate.Output -match 'invalid SHA-256') -Message 'bad private hash explains the problem'
+    [System.IO.File]::WriteAllText($ManifestPath, $ManifestText)
+
+    $PruneWaiting = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'prune', '-PrivateId', $PrivateEntry.id)
+    Write-Check -Condition ($PruneWaiting.ExitCode -ne 0) -Message 'private prune requires approval'
+    Write-Check -Condition ($PruneWaiting.Output -match 'Rerun with -Approve') -Message 'prune approval message is explicit'
+    Assert-Path -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after denied prune'
+
+    $Prune = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'prune', '-PrivateId', $PrivateEntry.id, '-Approve')
+    Write-Check -Condition ($Prune.ExitCode -eq 0) -Message "private prune succeeds: $($Prune.Output)"
+    Assert-NoPath -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after prune'
+    $VerifyPruned = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'verify')
+    Write-Check -Condition ($VerifyPruned.ExitCode -eq 0) -Message 'private verify accepts a pruned entry'
+
+    $RestoreWaiting = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'restore', '-PrivateId', $PrivateEntry.id)
+    Write-Check -Condition ($RestoreWaiting.ExitCode -ne 0) -Message 'private restore requires approval'
+    Assert-NoPath -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after denied restore'
+
+    $Restore = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'restore', '-PrivateId', $PrivateEntry.id, '-Approve')
+    Write-Check -Condition ($Restore.ExitCode -eq 0) -Message "private restore succeeds: $($Restore.Output)"
+    Assert-Path -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after restore'
+    Assert-Content -Path (Join-Path $PrivateEngine 'notes/research.md') -Pattern 'research body' -Label 'restored source content is intact'
+    $VerifyRestored = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'verify')
+    Write-Check -Condition ($VerifyRestored.ExitCode -eq 0) -Message 'private verify accepts a restored entry'
+    $ListRestored = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'list')
+    Write-Check -Condition ($ListRestored.Output -match 'restored') -Message 'private list shows the restored status'
+
+    Write-Host ''
+    Write-Host 'Test: report send' -ForegroundColor Cyan
+    $ReportProject = Join-Path $TestRoot 'report-project'
+    New-TestGitRepository -Path $ReportProject
+    $ReportInit = Invoke-DevKit -Arguments @('init', '-Path', $ReportProject, '-ProjectId', 'report-project', '-ProjectName', 'Report Project')
+    Write-Check -Condition ($ReportInit.ExitCode -eq 0) -Message "report project init succeeds: $($ReportInit.Output)"
+    $ReportWrite = Invoke-DevKit -Arguments @(
+        'report', '-Path', $ReportProject,
+        '-ReportKind', 'capability-gap', '-ReportCommand', 'git',
+        '-ReportExitCode', '4', '-ReportReasonCode', 'option-denied',
+        '-ReportCounts', 'checks=1'
+    )
+    Write-Check -Condition ($ReportWrite.ExitCode -eq 0) -Message "report write succeeds: $($ReportWrite.Output)"
+    $ReportPath = (@($ReportWrite.Output -split '\r?\n') | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -match '\.md$' } | Select-Object -Last 1)
+    Assert-Path -Path $ReportPath -Label 'local report'
+    $ReportHash = (Get-FileHash -LiteralPath $ReportPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $TamperedReport = Join-Path (Split-Path -Parent $ReportPath) 'capability-gap-20000101-000000-abcdef.md'
+    $TamperedText = [System.IO.File]::ReadAllText($ReportPath).TrimEnd() + [Environment]::NewLine + 'C:\private\file.txt' + [Environment]::NewLine
+    [System.IO.File]::WriteAllText($TamperedReport, $TamperedText)
+    $SendTampered = Invoke-DevKit -Arguments @(
+        'report', '-Path', $ReportProject, '-ReportAction', 'send',
+        '-ReportPath', $TamperedReport, '-SendTarget', 'local', '-Approve'
+    )
+    Write-Check -Condition ($SendTampered.ExitCode -ne 0) -Message 'tampered report content is refused'
+    Write-Check -Condition ($SendTampered.Output -match 'unexpected data') -Message 'tampered report refusal explains the problem'
+    Remove-Item -LiteralPath $TamperedReport -Force
+
+    $ReportCore = Join-Path $TestRoot 'report-core'
+    New-TestGitRepository -Path $ReportCore
+    Set-TestConfig -Path (Join-Path $ReportProject '.devkit/config.json') -Mutate {
+        param($Config)
+        $Config.maintainer.coreRepository = $ReportCore
+        $Config.maintainer.reportTarget = ''
+        $Config.maintainer.reportRemote = 'https://example.invalid/devkit-core/issues'
+    }
+
+    $SendNoApprove = Invoke-DevKit -Arguments @(
+        'report', '-Path', $ReportProject, '-ReportAction', 'send',
+        '-ReportPath', $ReportPath, '-SendTarget', 'local'
+    )
+    Write-Check -Condition ($SendNoApprove.ExitCode -ne 0) -Message 'report send requires approval'
+    Write-Check -Condition ($SendNoApprove.Output -match 'separate decision') -Message 'report send approval message is explicit'
+    Assert-NoPath -Path (Join-Path $ReportCore 'reports/inbox') -Label 'unapproved local inbox'
+
+    $SendLocal = Invoke-DevKit -Arguments @(
+        'report', '-Path', $ReportProject, '-ReportAction', 'send',
+        '-ReportPath', $ReportPath, '-SendTarget', 'local', '-Approve'
+    )
+    Write-Check -Condition ($SendLocal.ExitCode -eq 0) -Message "local report send succeeds: $($SendLocal.Output)"
+    $LocalDestination = Join-Path $ReportCore ('reports/inbox/' + (Split-Path -Leaf $ReportPath))
+    Assert-Path -Path $LocalDestination -Label 'local report inbox copy'
+    $LocalHash = (Get-FileHash -LiteralPath $LocalDestination -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Check -Condition ($LocalHash -eq $ReportHash) -Message 'local report copy hash matches'
+    Write-Check -Condition ($SendLocal.Output -match [regex]::Escape($ReportHash)) -Message 'local send prints the SHA-256 hash'
+    $SendLocalAgain = Invoke-DevKit -Arguments @(
+        'report', '-Path', $ReportProject, '-ReportAction', 'send',
+        '-ReportPath', $ReportPath, '-SendTarget', 'local', '-Approve'
+    )
+    Write-Check -Condition ($SendLocalAgain.ExitCode -eq 0) -Message 'sending the same report twice is safe'
+
+    $SendRemote = Invoke-DevKit -Arguments @(
+        'report', '-Path', $ReportProject, '-ReportAction', 'send',
+        '-ReportPath', $ReportPath, '-SendTarget', 'remote', '-Approve'
+    )
+    Write-Check -Condition ($SendRemote.ExitCode -eq 0) -Message "remote report prepare succeeds: $($SendRemote.Output)"
+    Write-Check -Condition ($SendRemote.Output -match 'Nothing was uploaded') -Message 'remote send reports that nothing was uploaded'
+    $IssuePath = $ReportPath -replace '\.md$', '.issue.md'
+    Assert-Path -Path $IssuePath -Label 'sanitized issue body'
+    $IssueText = [System.IO.File]::ReadAllText($IssuePath)
+    Write-Check -Condition ($IssueText -match '^# DevKit report') -Message 'issue body has the report header'
+    Write-Check -Condition (-not ($IssueText -match [regex]::Escape($ReportProject))) -Message 'issue body contains no project path'
+    Write-Check -Condition (-not ($IssueText -match 'example\.invalid')) -Message 'issue body contains no remote URL'
+    $ReportList = Invoke-DevKit -Arguments @('report', '-Path', $ReportProject, '-ReportAction', 'list')
+    Write-Check -Condition ($ReportList.ExitCode -eq 0 -and $ReportList.Output -match [regex]::Escape((Split-Path -Leaf $ReportPath))) -Message 'report list shows the local report'
+    Write-Check -Condition (-not ($ReportList.Output -match '\.issue\.md')) -Message 'report list hides prepared issue bodies'
+
+    Set-TestConfig -Path (Join-Path $ReportProject '.devkit/config.json') -Mutate {
+        param($Config)
+        $Config.maintainer.reportRemote = ''
+    }
+    $SendNoRemote = Invoke-DevKit -Arguments @(
+        'report', '-Path', $ReportProject, '-ReportAction', 'send',
+        '-ReportPath', $ReportPath, '-SendTarget', 'remote', '-Approve'
+    )
+    Write-Check -Condition ($SendNoRemote.ExitCode -ne 0) -Message 'remote send without a target fails'
+    Write-Check -Condition ($SendNoRemote.Output -match 'No remote report target') -Message 'missing remote target explains the problem'
+
+    $OutsideReport = Join-Path $TestRoot 'outside-report.md'
+    [System.IO.File]::WriteAllText($OutsideReport, "# Project DevKit report`r`n`r`n- Schema: 1`r`n")
+    $SendOutside = Invoke-DevKit -Arguments @(
+        'report', '-Path', $ReportProject, '-ReportAction', 'send',
+        '-ReportPath', $OutsideReport, '-SendTarget', 'local', '-Approve'
+    )
+    Write-Check -Condition ($SendOutside.ExitCode -ne 0) -Message 'reports outside .devkit/reports are refused'
+    Write-Check -Condition ($SendOutside.Output -match 'Only reports under') -Message 'outside report refusal explains the problem'
 
     Write-Host ''
     Write-Host 'Test: managed folders' -ForegroundColor Cyan
@@ -1231,6 +1477,15 @@ try {
     $NoTargetValidate = Invoke-DevKit -Arguments @('validate', '-Path', $BadConfigProject)
     Write-Check -Condition ($NoTargetValidate.ExitCode -ne 0) -Message 'folder without target is rejected'
     Write-Check -Condition ($NoTargetValidate.Output -match 'missing target') -Message 'missing folder target explains the problem'
+
+    Set-TestConfig -Path (Join-Path $BadConfigProject '.devkit/config.json') -Mutate {
+        param($Config)
+        $Config.folders = @()
+        $Config.maintainer.reportRemote = 'ftp://example.invalid/reports'
+    }
+    $BadRemoteValidate = Invoke-DevKit -Arguments @('validate', '-Path', $BadConfigProject)
+    Write-Check -Condition ($BadRemoteValidate.ExitCode -ne 0) -Message 'non-HTTP reportRemote is rejected'
+    Write-Check -Condition ($BadRemoteValidate.Output -match 'reportRemote must be an http') -Message 'reportRemote validation explains the problem'
 
     Write-Host ''
     Write-Host 'Test: doctor maintainer checks' -ForegroundColor Cyan

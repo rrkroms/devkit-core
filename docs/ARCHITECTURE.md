@@ -168,13 +168,17 @@ capability report on denial.
 Engine templates provide two primary roles:
 
 - `project-devkit` is the default agent. It edits only `.devkit/**`, operates
-  the DevKit Git gateway, collects private data and creates reports.
+  the DevKit Git gateway, collects private data through the private-data engine
+  and creates reports. Its shell permissions deny everything except the DevKit
+  CLI and the Git gateway.
 - `project-coder` handles product source changes.
 
 Reports are created locally in `.devkit/reports/` with `devkit.ps1 report`.
 They contain schema, kind, timestamp, engine version, command token, exit code,
-reason code and numeric counts only. `maintainer.reportTarget` records where an
-approved report should be sent; sending is never automatic.
+reason code and numeric counts only. `maintainer.reportTarget` and
+`maintainer.reportRemote` record the two approved send targets: a local
+`devkit-core` inbox and an optional issue URL. `report send` prepares either
+target only after `-Approve`; it never uploads.
 
 
 ## Links and copies

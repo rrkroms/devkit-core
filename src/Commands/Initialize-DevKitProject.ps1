@@ -50,6 +50,8 @@ function Initialize-DevKitProject {
         [string[]]$PrivateData = @('none'),
         [bool]$OpenCode = $true,
         [bool]$OpenClaude = $false,
+        [string]$CoreRepository = '',
+        [string]$ReportRemote = '',
         [switch]$Force
     )
 
@@ -157,13 +159,38 @@ function Initialize-DevKitProject {
 
     $EngineVersion = ((Get-Content -LiteralPath (Join-Path $script:DevKitSourceRoot 'VERSION') -Raw).Trim())
 
+    $ExplicitCoreRepository = $CoreRepository
+    $ExplicitReportRemote = $ReportRemote
     $CoreRepository = ''
     $ReportTarget = ''
+    $ReportRemote = ''
     if ($null -ne $ExistingMaintainer) {
         $CoreRepository = [string](Get-DevKitProperty -Object $ExistingMaintainer -Name 'coreRepository' -Default '')
         $ReportTarget = [string](Get-DevKitProperty -Object $ExistingMaintainer -Name 'reportTarget' -Default '')
+        $ReportRemote = [string](Get-DevKitProperty -Object $ExistingMaintainer -Name 'reportRemote' -Default '')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitCoreRepository)) {
+        $CoreRepository = Get-DevKitNormalizedPath -Path $ExplicitCoreRepository
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitReportRemote)) {
+        $ReportRemote = $ExplicitReportRemote.Trim()
     }
 
+    if ([string]::IsNullOrWhiteSpace($CoreRepository)) {
+        $MarkerPath = Join-Path $script:DevKitSourceRoot '.devkit-core-source'
+        if (Test-Path -LiteralPath $MarkerPath -PathType Leaf) {
+            $MarkerValue = (Get-Content -LiteralPath $MarkerPath -Raw).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($MarkerValue) -and
+                $MarkerValue -notmatch '[\x00-\x1f]' -and
+                [System.IO.Path]::IsPathRooted($MarkerValue)) {
+                $MarkerValue = Get-DevKitNormalizedPath -Path $MarkerValue
+                if ((Test-Path -LiteralPath (Join-Path $MarkerValue 'VERSION') -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $MarkerValue 'devkit-git.ps1') -PathType Leaf)) {
+                    $CoreRepository = $MarkerValue
+                }
+            }
+        }
+    }
     if ([string]::IsNullOrWhiteSpace($CoreRepository)) {
         $SourceRoot = Get-DevKitNormalizedPath -Path $script:DevKitSourceRoot
         $SourceParent = Split-Path -Parent $SourceRoot
@@ -194,7 +221,8 @@ function Initialize-DevKitProject {
         -OpenCode $OpenCode `
         -OpenClaude $OpenClaude `
         -CoreRepository $CoreRepository `
-        -ReportTarget $ReportTarget
+        -ReportTarget $ReportTarget `
+        -ReportRemote $ReportRemote
 
     if ($EnableDocs) {
         $Config.instructions.context = $ContextRelativePath

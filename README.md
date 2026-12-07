@@ -18,12 +18,14 @@ project, no central project registry.
 - Links external files and folders into the workspace with live links.
 - Handles private docs, external datasets and secret references without storing
   secret values.
+- Collects private project data with a copy, hash, commit and separate approved
+  deletion.
 - Validates links, folder targets, Git excludes, the project DevKit repository
   and private-data rules.
 - Routes every `.devkit` Git operation through a scoped gateway with `manual`,
   `ask` and `auto` modes.
 - Creates sanitized local reports that can be sent to the `devkit-core`
-  maintainer.
+  maintainer through a local inbox or a prepared issue body.
 
 Git is required for every project, including plain folders, because `.devkit/`
 is always a Git repository.
@@ -60,7 +62,8 @@ through `.git/info/exclude`. Edit the config, then run `setup`.
 | `devkit.ps1 validate` | Check links, generated config, excludes, the DevKit repository and private data |
 | `devkit.ps1 doctor` | Check PowerShell, Git, symlink support and the DevKit repository |
 | `devkit.ps1 git` | Run a policy-checked Git command against `.devkit` |
-| `devkit.ps1 report` | Write a sanitized local maintainer report |
+| `devkit.ps1 private` | Collect, verify, prune, restore or list private project data |
+| `devkit.ps1 report` | Write, list or send a sanitized maintainer report |
 | `devkit.ps1 version` | Print the engine version |
 
 ## Project DevKit repository
@@ -97,14 +100,14 @@ Vendored is the default. The engine is copied into the project and the project
 is self-contained.
 
 ```json
-"engine": { "mode": "vendored", "version": "0.2.0" }
+"engine": { "mode": "vendored", "version": "0.3.0" }
 ```
 
 Global is opt-in. Install the engine once with `bootstrap/Install-DevKit.ps1`
 and set:
 
 ```json
-"engine": { "mode": "global", "version": "0.2.0" }
+"engine": { "mode": "global", "version": "0.3.0" }
 ```
 
 The global engine, backups and command shims live under `%USERPROFILE%\.devkit`

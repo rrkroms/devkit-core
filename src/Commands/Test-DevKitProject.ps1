@@ -66,6 +66,48 @@ function Assert-DevKitIgnored {
     Write-Host "OK  $Label excluded locally: $RelativePath" -ForegroundColor Green
 }
 
+function Assert-DevKitPrivateManifest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot
+    )
+
+    $ManifestPath = Get-DevKitPrivateManifestPath -ProjectRoot $ProjectRoot
+    if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+        return
+    }
+
+    $Manifest = Read-DevKitPrivateManifest -ProjectRoot $ProjectRoot
+    $PrivateRoot = Get-DevKitPrivateRoot -ProjectRoot $ProjectRoot
+    $SeenIds = @{}
+    foreach ($Entry in @(Get-DevKitPrivateEntries -Manifest $Manifest)) {
+        if ([string]::IsNullOrWhiteSpace($Entry.id)) {
+            throw "Private data manifest '$ManifestPath' contains an entry without an id."
+        }
+        if ($SeenIds.ContainsKey($Entry.id)) {
+            throw "Private data manifest '$ManifestPath' contains duplicate entry id '$($Entry.id)'."
+        }
+        $SeenIds[$Entry.id] = $true
+        if ([string]::IsNullOrWhiteSpace($Entry.source) -or [string]::IsNullOrWhiteSpace($Entry.destination)) {
+            throw "Private data entry '$($Entry.id)' is missing source or destination."
+        }
+        if ($Entry.sha256 -notmatch '^[0-9a-f]{64}$') {
+            throw "Private data entry '$($Entry.id)' has an invalid SHA-256 hash."
+        }
+        if ($Entry.status -notin @('collected', 'pruned', 'restored')) {
+            throw "Private data entry '$($Entry.id)' has invalid status '$($Entry.status)'."
+        }
+        $DestinationFull = Resolve-DevKitProjectPath `
+            -Value $Entry.destination `
+            -ProjectRoot $ProjectRoot `
+            -EngineRoot $script:DevKitSourceRoot
+        if (-not (Test-DevKitPathWithin -ParentPath $PrivateRoot -ChildPath $DestinationFull)) {
+            throw "Private data entry '$($Entry.id)' points outside .devkit/private."
+        }
+    }
+    Write-Host "OK  Private data manifest: $ManifestPath" -ForegroundColor Green
+}
+
 function Test-DevKitProject {
     [CmdletBinding()]
     param(
@@ -93,6 +135,7 @@ function Test-DevKitProject {
     }
 
     $ProjectGit = Assert-DevKitProjectGitRepository -ProjectRoot $ProjectRoot
+    Assert-DevKitPrivateManifest -ProjectRoot $ProjectRoot
 
     $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot
     $GeneratedAgents = Join-Path $GeneratedRoot 'AGENTS.md'

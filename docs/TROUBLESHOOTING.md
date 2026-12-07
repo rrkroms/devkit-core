@@ -172,10 +172,13 @@ report.
 
 ## Report target is missing
 
-When `maintainer.reportTarget` is empty or points to a missing local directory,
-the project DevKit agent must ask the user for the `devkit-core` checkout path
-or issue URL, save it in `.devkit/config.json`, run `devkit setup` and commit the
-config through the gateway. The report is still created locally first.
+When no local report target is configured, a local send falls back to
+`<maintainer.coreRepository>/reports/inbox`. When `maintainer.coreRepository` is
+also empty, the send fails and asks the user for the `devkit-core` checkout
+path. A remote send requires `maintainer.reportRemote` or an `http(s)`
+`maintainer.reportTarget`. Save the choice in `.devkit/config.json`, run
+`devkit setup` and commit the config through the gateway. The report is still
+created locally first.
 
 ## Private docs source is missing
 

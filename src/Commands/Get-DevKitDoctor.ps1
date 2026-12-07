@@ -126,10 +126,17 @@ function Get-DevKitDoctor {
                         Write-Host 'WARN maintainer.coreRepository points to a missing directory.' -ForegroundColor Yellow
                     }
                 }
-                $ReportTarget = Resolve-DevKitReportTarget -ProjectRoot $ProjectRoot -Config $Config
+                $ReportTarget = Resolve-DevKitReportTarget -ProjectRoot $ProjectRoot -Config $Config -Target local
                 if ($ReportTarget.Kind -eq 'path' -and -not $ReportTarget.Exists) {
-                    $Warnings += 'maintainer.reportTarget points to a missing local path.'
-                    Write-Host 'WARN maintainer.reportTarget points to a missing local path.' -ForegroundColor Yellow
+                    if (-not [string]::IsNullOrWhiteSpace($Maintainer.ReportTarget) -and
+                        $Maintainer.ReportTarget -notmatch '^https?://') {
+                        $Message = 'maintainer.reportTarget points to a missing local path.'
+                    }
+                    else {
+                        $Message = 'The local report target points to a missing path.'
+                    }
+                    $Warnings += $Message
+                    Write-Host "WARN $Message" -ForegroundColor Yellow
                 }
             }
             catch {

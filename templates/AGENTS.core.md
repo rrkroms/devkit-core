@@ -54,7 +54,8 @@ Do not run `git submodule update --remote` casually. It moves pinned versions an
 ## Project DevKit repository
 
 - `.devkit/` is its own Git repository. It is excluded from the parent project and is never a submodule. It tracks `config.json`, `profile/`, `private/`, local reports and `.gitignore`. It ignores `engine/`, `generated/`, `mounts/`, `state.json`, `config.local.json`, `backups/` and `reports/git.log`.
-- The default agent is `project-devkit`. It owns only `.devkit/**`, keeps the DevKit repository clean, collects private data and creates reports. Use `project-coder` for product source changes.
+- The default agent is `project-devkit`. It owns only `.devkit/**`, keeps the DevKit repository clean, collects private data through `devkit.ps1 private` and creates reports. Use `project-coder` for product source changes.
+- The harness denies every shell command except the DevKit CLI and the Git gateway. If a command is denied, ask the user; never bypass it with an alias, full path, interpreter or another tool.
 - Use the DevKit Git gateway for every `.devkit` Git operation. Never run raw `git` against `.devkit`, never use `-C` or `--git-dir` to leave it, and never operate on a product repository from the DevKit agent.
   - Vendored engine: `.devkit/engine/devkit-git.ps1 --devkit-project <project> <arguments>`
   - Global engine: `devkit-git --devkit-project <project> <arguments>`
@@ -62,14 +63,15 @@ Do not run `git submodule update --remote` casually. It moves pinned versions an
 - `git.mode` is `manual`, `ask` or `auto`. `ask` is the default. Read commands run automatically. `manual` never runs writes. `auto` runs routine writes, but remote, destructive, credential and submodule operations still require approval.
 - Exit code `3` means approval is required; rerun the exact command with `-Approve` or `--devkit-approve` only after the user agrees. Exit code `4` means the gateway denied the command; never bypass it.
 - Always ask before pushing, pulling, fetching, changing a remote, resetting, cleaning, restoring, rebasing, merging, cherry-picking, reverting, deleting a branch or tag, amending a commit, any `--force`, a submodule command or a credential change.
-- Never collect or delete tracked or dirty files. To move private data into `.devkit/private/`, copy first, compare SHA-256 hashes, commit through the gateway, then ask before deleting the original. Never delete first.
+- Never collect or delete tracked or dirty files. Use `devkit.ps1 private collect` to copy, verify the SHA-256 hash and commit; `private prune` deletes the original only after the copy is committed and the user passes `-Approve`. Never delete first. `private restore` and `private verify` make the move reversible and checkable.
 
 ## Reports
 
 - Reports are created locally in `.devkit/reports/` with `devkit.ps1 report`; they contain only engine metadata, command tokens, exit codes, reason codes and numeric counts.
 - Never add paths, project or repository names, URLs, secrets, file contents or free-form text to a report.
-- `maintainer.reportTarget` records where an approved report should be sent. It may be a local `devkit-core` path or an HTTPS issue URL. If it is empty or missing, ask the user and save the chosen target in `.devkit/config.json`.
-- Sending is a separate user decision. Create the local report first, show it, and ask before copying or uploading it anywhere.
+- A report always has two send options. `report send -SendTarget local` copies it to `maintainer.reportTarget` or `<maintainer.coreRepository>/reports/inbox` and verifies the SHA-256 hash. `report send -SendTarget remote` uses `maintainer.reportRemote` and prepares a sanitized issue body plus URL; it never posts.
+- Sending is a separate user decision and requires `-Approve`. Create the local report first, show it, and ask before copying or uploading it anywhere.
+- If no target is configured, ask the user for the `devkit-core` checkout path or issue URL, save it in `.devkit/config.json`, run `devkit setup`, and commit the config through the gateway.
 
 ## Private data and secrets
 

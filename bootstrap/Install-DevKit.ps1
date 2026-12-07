@@ -45,6 +45,12 @@ foreach ($ItemName in @('devkit.ps1', 'devkit-git.ps1', 'VERSION', 'src', 'templ
     Copy-Item -LiteralPath $SourcePath -Destination $Destination -Recurse -Force
 }
 
+if (Test-Path -LiteralPath (Join-Path $SourceRoot '.git')) {
+    $MarkerPath = Join-Path $Destination '.devkit-core-source'
+    $MarkerEncoding = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($MarkerPath, $SourceRoot + [Environment]::NewLine, $MarkerEncoding)
+}
+
 $BinRoot = Join-Path (Split-Path -Parent $Destination) 'bin'
 New-Item -ItemType Directory -Path $BinRoot -Force | Out-Null
 $ShimPath = Join-Path $BinRoot 'devkit.cmd'
