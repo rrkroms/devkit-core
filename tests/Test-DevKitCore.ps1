@@ -7,15 +7,46 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $DevKitRoot = Split-Path -Parent $PSScriptRoot
-$DevKitScript = Join-Path $DevKitRoot 'devkit.ps1'
-if (-not (Test-Path -LiteralPath $DevKitScript -PathType Leaf)) {
-    throw "DevKit script not found: '$DevKitScript'"
+$CoreDevKitScript = Join-Path $DevKitRoot 'devkit.ps1'
+if (-not (Test-Path -LiteralPath $CoreDevKitScript -PathType Leaf)) {
+    throw "DevKit script not found: '$CoreDevKitScript'"
 }
 
 Import-Module (Join-Path $DevKitRoot 'src/DevKit.psd1') -Force
 
 $TestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('devkit-core-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $TestRoot -Force | Out-Null
+
+function New-TestRuntimeFixture {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [int]$Schema = 1,
+        [string]$SourceRoot = $DevKitRoot
+    )
+
+    New-Item -ItemType Directory -Path $Root -Force | Out-Null
+    Copy-DevKitPayload -SourceRoot $SourceRoot -DestinationRoot $Root
+    $Files = @(Get-DevKitPayloadFiles -SourceRoot $SourceRoot)
+    $Version = ((Get-Content -LiteralPath (Join-Path $SourceRoot 'VERSION') -Raw).Trim())
+    $Manifest = [pscustomobject]@{
+        schema       = $Schema
+        name         = 'devkit'
+        version      = $Version
+        reportRemote = 'https://github.com/rrkroms/devkit-core/issues'
+        reportRepo   = 'rrkroms/devkit-core'
+        files        = @($Files)
+    }
+    [System.IO.File]::WriteAllText(
+        (Join-Path $Root 'runtime.json'),
+        ($Manifest | ConvertTo-Json -Depth 5) + [Environment]::NewLine,
+        (New-Object System.Text.UTF8Encoding($false)))
+    return $Root
+}
+
+$script:RuntimeRoot = New-TestRuntimeFixture -Root (Join-Path $TestRoot 'runtime')
+$DevKitScript = Join-Path $script:RuntimeRoot 'devkit.ps1'
+$GatewayScript = Join-Path $script:RuntimeRoot 'devkit-git.ps1'
+$env:DEVKIT_RUNTIME_ROOT = $script:RuntimeRoot
 
 $script:Checks = 0
 $script:Failures = 0
@@ -70,17 +101,34 @@ function Assert-Content {
     Write-Check -Condition ($Content -match $Pattern) -Message $Label
 }
 
-function Invoke-DevKit {
+function Invoke-DevKitScript {
     param(
+        [Parameter(Mandatory = $true)][string]$ScriptPath,
         [Parameter(Mandatory = $true)][string[]]$Arguments
     )
 
-    $Output = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $DevKitScript @Arguments 2>&1
+    $Output = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @Arguments 2>&1
     $ExitCode = $LASTEXITCODE
     return [pscustomobject]@{
         ExitCode = $ExitCode
         Output   = (($Output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine)
     }
+}
+
+function Invoke-DevKit {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Arguments
+    )
+
+    return Invoke-DevKitScript -ScriptPath $DevKitScript -Arguments $Arguments
+}
+
+function Invoke-CoreDevKit {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Arguments
+    )
+
+    return Invoke-DevKitScript -ScriptPath $CoreDevKitScript -Arguments $Arguments
 }
 
 function Invoke-TestGit {
@@ -120,7 +168,7 @@ function Invoke-TestGateway {
         [string]$WorkingDirectory = ''
     )
 
-    $GatewayScript = Join-Path $DevKitRoot 'devkit-git.ps1'
+    $GatewayScript = $script:GatewayScript
     $Output = @()
     if ([string]::IsNullOrWhiteSpace($WorkingDirectory)) {
         $Output = @(& $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $GatewayScript @Arguments 2>&1)
@@ -231,7 +279,7 @@ try {
     )
     Write-Check -Condition ($Init.ExitCode -eq 0) -Message "plain init succeeds: $($Init.Output)"
     Assert-Path -Path (Join-Path $Plain '.devkit/config.json') -Label 'config'
-    Assert-Path -Path (Join-Path $Plain '.devkit/engine/devkit.ps1') -Label 'vendored engine'
+    Assert-NoPath -Path (Join-Path $Plain '.devkit/engine') -Label 'portable engine in system mode'
     Assert-Path -Path (Join-Path $Plain '.devkit/profile/AGENTS.md') -Label 'profile'
     Assert-Path -Path (Join-Path $Plain '.devkit/profile/CONTEXT.md') -Label 'context'
     Assert-Content -Path (Join-Path $Plain '.devkit/profile/AGENTS.md') -Pattern 'Plain Project' -Label 'profile name placeholder replaced'
@@ -249,8 +297,11 @@ try {
     Assert-Content -Path (Join-Path $Plain 'AGENTS.md') -Pattern 'Plain Project' -Label 'profile appended to generated AGENTS.md'
 
     $PlainConfig = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/config.json')) | ConvertFrom-Json
-    Write-Check -Condition (-not [string]::IsNullOrWhiteSpace([string]$PlainConfig.maintainer.coreRepository)) -Message 'init records the core repository location'
-    Write-Check -Condition ([string]$PlainConfig.maintainer.reportTarget -match 'reports[\\/]inbox$') -Message 'init records the local report inbox'
+    Write-Check -Condition ($PlainConfig.schemaVersion -eq 2) -Message 'init writes config schema 2'
+    Write-Check -Condition ([string]$PlainConfig.engine.mode -eq 'system') -Message 'init defaults to the system engine'
+    Write-Check -Condition ([string]$PlainConfig.engine.version -match '^\d+\.\d+\.\d+$') -Message 'init records the runtime version'
+    Write-Check -Condition ([string]$PlainConfig.maintainer.reportRemote -eq 'https://github.com/rrkroms/devkit-core/issues') -Message 'init records the runtime report remote'
+    Write-Check -Condition ($PlainConfig.PSObject.Properties.Name -notcontains 'skills') -Message 'config schema 2 has no skills section'
     Write-Check -Condition ([string]$PlainConfig.git.mode -eq 'ask') -Message 'init defaults to Git mode ask'
     Write-Check -Condition ([string]$PlainConfig.git.onLimit -eq 'ask-user') -Message 'init defaults to onLimit ask-user'
     Write-Check -Condition ($PlainConfig.git.initialCommit -eq $true) -Message 'init defaults to an initial DevKit commit'
@@ -272,6 +323,17 @@ try {
     $Validate = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
     Write-Check -Condition ($Validate.ExitCode -eq 0) -Message "plain validate succeeds: $($Validate.Output)"
 
+    $NestedPath = Join-Path $Plain 'nested/deeper'
+    New-Item -ItemType Directory -Path $NestedPath -Force | Out-Null
+    $NestedValidate = Invoke-DevKit -Arguments @('validate', '-Path', $NestedPath)
+    Write-Check -Condition ($NestedValidate.ExitCode -eq 0) -Message 'runtime walks up to the project root'
+    Write-Check -Condition ($NestedValidate.Output -match [regex]::Escape($Plain)) -Message 'walk-up validates the owning project'
+    $NoProjectPath = Join-Path $TestRoot 'no-project-path'
+    New-Item -ItemType Directory -Path $NoProjectPath -Force | Out-Null
+    $NoProjectValidate = Invoke-DevKit -Arguments @('validate', '-Path', $NoProjectPath)
+    Write-Check -Condition ($NoProjectValidate.ExitCode -eq 2) -Message 'validate outside a project exits 2'
+    Write-Check -Condition ($NoProjectValidate.Output -match 'Not a DevKit project\. Run devkit init in the project root\.') -Message 'walk-up failure explains how to initialize'
+
     $SetupAgain = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
     Write-Check -Condition ($SetupAgain.ExitCode -eq 0) -Message 'plain setup is idempotent'
     $ValidateAgain = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
@@ -280,7 +342,7 @@ try {
     $ProfilePath = Join-Path $Plain '.devkit/profile/AGENTS.md'
     [System.IO.File]::AppendAllText($ProfilePath, [Environment]::NewLine + 'Stale change.' + [Environment]::NewLine)
     $StaleValidate = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
-    Write-Check -Condition ($StaleValidate.ExitCode -ne 0) -Message 'validate fails after a profile change without setup'
+    Write-Check -Condition ($StaleValidate.ExitCode -eq 2) -Message 'validate fails with exit code 2 after a profile change without setup'
     Write-Check -Condition ($StaleValidate.Output -match 'Run devkit setup') -Message 'stale validation explains the fix'
 
     $Regenerate = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
@@ -314,68 +376,194 @@ try {
     Write-Check -Condition (-not $ShellAskRule) -Message 'project-devkit has no shell ask rule'
 
     Write-Host ''
-    Write-Host 'Test: global engine mode' -ForegroundColor Cyan
-    $GlobalHome = Join-Path $TestRoot 'global-home'
-    $GlobalEngine = Join-Path $GlobalHome 'engine'
-    $InstallScript = Join-Path $DevKitRoot 'bootstrap/Install-DevKit.ps1'
-    $InstallOutput = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $InstallScript -Destination $GlobalEngine 2>&1
-    $InstallExit = $LASTEXITCODE
-    Write-Check -Condition ($InstallExit -eq 0) -Message "global engine install succeeds: $(($InstallOutput | ForEach-Object { [string]$_ }) -join ' ')"
-    Assert-Path -Path (Join-Path $GlobalEngine 'devkit.ps1') -Label 'global engine script'
-
-    $GlobalProject = Join-Path $TestRoot 'global-project'
-    New-Item -ItemType Directory -Path $GlobalProject -Force | Out-Null
-    $PreviousDevKitHome = $env:DEVKIT_HOME
-    $env:DEVKIT_HOME = $GlobalHome
-    try {
-        $GlobalInit = Invoke-DevKit -Arguments @(
-            'init', '-Path', $GlobalProject,
-            '-ProjectId', 'global-project',
-            '-EngineMode', 'global'
-        )
-        Write-Check -Condition ($GlobalInit.ExitCode -eq 0) -Message "global init succeeds: $($GlobalInit.Output)"
-        Assert-NoPath -Path (Join-Path $GlobalProject '.devkit/engine') -Label 'vendored engine in global mode'
-        $GlobalConfig = Get-Content -LiteralPath (Join-Path $GlobalProject '.devkit/config.json') -Raw | ConvertFrom-Json
-        Write-Check -Condition ($GlobalConfig.engine.mode -eq 'global') -Message 'config records global engine mode'
-
-        $GlobalSetup = Invoke-DevKit -Arguments @('setup', '-Path', $GlobalProject)
-        Write-Check -Condition ($GlobalSetup.ExitCode -eq 0) -Message "global setup succeeds: $($GlobalSetup.Output)"
-        $GlobalValidate = Invoke-DevKit -Arguments @('validate', '-Path', $GlobalProject)
-        Write-Check -Condition ($GlobalValidate.ExitCode -eq 0) -Message "global validate succeeds: $($GlobalValidate.Output)"
-        $GlobalDoctor = Invoke-DevKit -Arguments @('doctor', '-Path', $GlobalProject)
-        Write-Check -Condition ($GlobalDoctor.ExitCode -eq 0) -Message "global doctor succeeds: $($GlobalDoctor.Output)"
-    }
-    finally {
-        if ($null -eq $PreviousDevKitHome) {
-            Remove-Item Env:\DEVKIT_HOME -ErrorAction SilentlyContinue
-        }
-        else {
-            $env:DEVKIT_HOME = $PreviousDevKitHome
-        }
-    }
+    Write-Host 'Test: core role refusal' -ForegroundColor Cyan
+    $CoreDoctor = Invoke-CoreDevKit -Arguments @('doctor', '-Path', $TestRoot)
+    Write-Check -Condition ($CoreDoctor.ExitCode -eq 1) -Message 'core refuses runtime commands'
+    Write-Check -Condition ($CoreDoctor.Output -match 'devkit-core authoring checkout') -Message 'core refusal names the authoring checkout'
+    Write-Check -Condition ($CoreDoctor.Output -match [regex]::Escape('C:\roms\bin\devkit.cmd')) -Message 'core refusal names the installed command'
+    $CoreVersion = Invoke-CoreDevKit -Arguments @('version')
+    Write-Check -Condition ($CoreVersion.ExitCode -eq 1) -Message 'core refuses the version command'
+    $CoreGatewayOutput = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $DevKitRoot 'devkit-git.ps1') --devkit-project $TestRoot status 2>&1
+    $CoreGatewayExit = $LASTEXITCODE
+    Write-Check -Condition ($CoreGatewayExit -eq 1) -Message 'core Git gateway is refused'
+    Write-Check -Condition ((($CoreGatewayOutput | ForEach-Object { [string]$_ }) -join ' ') -match 'devkit-core authoring checkout') -Message 'core Git gateway explains the refusal'
 
     Write-Host ''
-    Write-Host 'Test: installer source marker' -ForegroundColor Cyan
-    $MarkerHome = Join-Path $TestRoot 'marker-home'
-    $MarkerEngine = Join-Path $MarkerHome 'copied-engine'
-    $MarkerInstallOutput = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $InstallScript -Destination $MarkerEngine 2>&1
-    $MarkerInstallExit = $LASTEXITCODE
-    Write-Check -Condition ($MarkerInstallExit -eq 0) -Message "marker engine install succeeds: $(($MarkerInstallOutput | ForEach-Object { [string]$_ }) -join ' ')"
-    $MarkerPath = Join-Path $MarkerEngine '.devkit-core-source'
-    Assert-Path -Path $MarkerPath -Label 'installer source marker'
-    $MarkerValue = [System.IO.File]::ReadAllText($MarkerPath).Trim()
-    Write-Check -Condition ((Get-DevKitNormalizedPath -Path $MarkerValue) -eq (Get-DevKitNormalizedPath -Path $DevKitRoot)) -Message 'installer marker records the source checkout'
+    Write-Host 'Test: runtime role and roots' -ForegroundColor Cyan
+    Write-Check -Condition ((Get-DevKitRole -Root $DevKitRoot) -eq 'core') -Message 'the checkout reports the core role'
+    Write-Check -Condition ((Get-DevKitRole -Root $script:RuntimeRoot) -eq 'runtime') -Message 'the fixture reports the runtime role'
+    Write-Check -Condition (Test-DevKitRuntimeRoot -Path $script:RuntimeRoot) -Message 'the fixture is a runtime root'
+    $RuntimePayload = Test-DevKitRuntimePayload -RuntimeRoot $script:RuntimeRoot
+    Write-Check -Condition ($RuntimePayload.Ok) -Message 'the fixture payload is complete'
+    $PreviousRuntimeRoot = $env:DEVKIT_RUNTIME_ROOT
+    try {
+        $env:DEVKIT_RUNTIME_ROOT = $script:RuntimeRoot
+        $ResolvedRuntime = Get-DevKitRuntimeRoot
+        Write-Check -Condition (Test-DevKitSamePath -FirstPath $ResolvedRuntime -SecondPath $script:RuntimeRoot) -Message 'DEVKIT_RUNTIME_ROOT resolves the runtime'
+        $env:DEVKIT_RUNTIME_ROOT = $DevKitRoot
+        $BadOverrideFailed = $false
+        try {
+            $null = Get-DevKitRuntimeRoot
+        }
+        catch {
+            $BadOverrideFailed = $true
+        }
+        Write-Check -Condition $BadOverrideFailed -Message 'a core checkout is rejected as DEVKIT_RUNTIME_ROOT'
+    }
+    finally {
+        if ($null -eq $PreviousRuntimeRoot) {
+            Remove-Item Env:\DEVKIT_RUNTIME_ROOT -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
+        }
+    }
+    $env:DEVKIT_RUNTIME_ROOT = $script:RuntimeRoot
 
-    $MarkerProject = Join-Path $TestRoot 'marker-project'
-    New-Item -ItemType Directory -Path $MarkerProject -Force | Out-Null
-    $MarkerDevKit = Join-Path $MarkerEngine 'devkit.ps1'
-    $MarkerInitOutput = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $MarkerDevKit init -Path $MarkerProject -ProjectId 'marker-project' -EngineMode global 2>&1
-    $MarkerInitExit = $LASTEXITCODE
-    Write-Check -Condition ($MarkerInitExit -eq 0) -Message "marker init succeeds: $(($MarkerInitOutput | ForEach-Object { [string]$_ }) -join ' ')"
-    $MarkerConfig = Get-Content -LiteralPath (Join-Path $MarkerProject '.devkit/config.json') -Raw | ConvertFrom-Json
-    Write-Check -Condition ((Get-DevKitNormalizedPath -Path $MarkerConfig.maintainer.coreRepository) -eq (Get-DevKitNormalizedPath -Path $DevKitRoot)) -Message 'init uses the installer marker for coreRepository'
-    $ExpectedInbox = Join-Path (Get-DevKitNormalizedPath -Path $DevKitRoot) 'reports/inbox'
-    Write-Check -Condition ((Get-DevKitNormalizedPath -Path $MarkerConfig.maintainer.reportTarget) -eq (Get-DevKitNormalizedPath -Path $ExpectedInbox)) -Message 'init records the default local inbox'
+    Write-Host ''
+    Write-Host 'Test: portable engine mode' -ForegroundColor Cyan
+    $Portable = Join-Path $TestRoot 'portable-project'
+    $PortableInit = Invoke-DevKit -Arguments @(
+        'init', '-Path', $Portable,
+        '-ProjectId', 'portable-project',
+        '-EngineMode', 'portable'
+    )
+    Write-Check -Condition ($PortableInit.ExitCode -eq 0) -Message "portable init succeeds: $($PortableInit.Output)"
+    $PortableConfig = [System.IO.File]::ReadAllText((Join-Path $Portable '.devkit/config.json')) | ConvertFrom-Json
+    Write-Check -Condition ($PortableConfig.schemaVersion -eq 2) -Message 'portable init writes config schema 2'
+    Write-Check -Condition ([string]$PortableConfig.engine.mode -eq 'portable') -Message 'config records portable engine mode'
+    Assert-Path -Path (Join-Path $Portable '.devkit/engine/runtime.json') -Label 'portable runtime manifest'
+    Assert-Path -Path (Join-Path $Portable '.devkit/engine/devkit.cmd') -Label 'portable entry wrapper'
+    Assert-NoPath -Path (Join-Path $Portable '.devkit/engine/tests') -Label 'portable tests'
+    Assert-NoPath -Path (Join-Path $Portable '.devkit/engine/docs') -Label 'portable docs'
+    Assert-NoPath -Path (Join-Path $Portable '.devkit/engine/src/Core') -Label 'portable core tooling'
+    $PortableScript = Join-Path $Portable '.devkit/engine/devkit.ps1'
+    $PortableVersion = Invoke-DevKitScript -ScriptPath $PortableScript -Arguments @('version')
+    Write-Check -Condition ($PortableVersion.ExitCode -eq 0) -Message 'portable version succeeds'
+    Write-Check -Condition ($PortableVersion.Output.Trim() -eq ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())) -Message 'portable version matches VERSION'
+    $PortableSetup = Invoke-DevKitScript -ScriptPath $PortableScript -Arguments @('setup', '-Path', $Portable)
+    Write-Check -Condition ($PortableSetup.ExitCode -eq 0) -Message "portable setup succeeds: $($PortableSetup.Output)"
+    $PortableValidate = Invoke-DevKitScript -ScriptPath $PortableScript -Arguments @('validate', '-Path', $Portable)
+    Write-Check -Condition ($PortableValidate.ExitCode -eq 0) -Message "portable validate succeeds: $($PortableValidate.Output)"
+    $PortableDoctor = Invoke-DevKitScript -ScriptPath $PortableScript -Arguments @('doctor', '-Path', $Portable)
+    Write-Check -Condition ($PortableDoctor.ExitCode -eq 0) -Message "portable doctor succeeds: $($PortableDoctor.Output)"
+
+    $ForeignProject = Join-Path $TestRoot 'foreign-project'
+    New-Item -ItemType Directory -Path $ForeignProject -Force | Out-Null
+    $ForeignRun = Invoke-DevKitScript -ScriptPath $PortableScript -Arguments @('doctor', '-Path', $ForeignProject)
+    Write-Check -Condition ($ForeignRun.ExitCode -eq 1) -Message 'portable engine refuses a foreign project'
+    Write-Check -Condition ($ForeignRun.Output -match 'portable DevKit engine belongs to') -Message 'foreign project refusal names the owner'
+
+    Write-Host ''
+    Write-Host 'Test: schema matrix' -ForegroundColor Cyan
+    $Matrix = Join-Path $TestRoot 'schema-project'
+    $MatrixInit = Invoke-DevKit -Arguments @('init', '-Path', $Matrix, '-ProjectId', 'schema-project')
+    Write-Check -Condition ($MatrixInit.ExitCode -eq 0) -Message 'schema fixture initializes'
+    $MatrixConfigPath = Join-Path $Matrix '.devkit/config.json'
+    $MatrixConfig = [System.IO.File]::ReadAllText($MatrixConfigPath) | ConvertFrom-Json
+    $MatrixConfig.schemaVersion = 1
+    Write-DevKitConfig -Config $MatrixConfig -Path $MatrixConfigPath
+    $SchemaOne = Invoke-DevKit -Arguments @('validate', '-Path', $Matrix)
+    Write-Check -Condition ($SchemaOne.ExitCode -eq 2) -Message 'schema 1 config is refused with exit code 2'
+    Write-Check -Condition ($SchemaOne.Output -match 'Unsupported config schema 1') -Message 'schema 1 refusal is explicit'
+    $MatrixConfig = [System.IO.File]::ReadAllText($MatrixConfigPath) | ConvertFrom-Json
+    $MatrixConfig.schemaVersion = 3
+    Write-DevKitConfig -Config $MatrixConfig -Path $MatrixConfigPath
+    $SchemaThree = Invoke-DevKit -Arguments @('validate', '-Path', $Matrix)
+    Write-Check -Condition ($SchemaThree.ExitCode -eq 2) -Message 'newer config schema is refused with exit code 2'
+    Write-Check -Condition ($SchemaThree.Output -match 'roms install devkit:=') -Message 'newer schema names the install command'
+    $MatrixConfig = [System.IO.File]::ReadAllText($MatrixConfigPath) | ConvertFrom-Json
+    $MatrixConfig.schemaVersion = 2
+    Write-DevKitConfig -Config $MatrixConfig -Path $MatrixConfigPath
+    $MatrixSetup = Invoke-DevKit -Arguments @('setup', '-Path', $Matrix)
+    Write-Check -Condition ($MatrixSetup.ExitCode -eq 0) -Message 'schema fixture setup succeeds'
+    $MatrixConfig = [System.IO.File]::ReadAllText($MatrixConfigPath) | ConvertFrom-Json
+    $MatrixConfig.engine.version = '99.0.0'
+    Write-DevKitConfig -Config $MatrixConfig -Path $MatrixConfigPath
+    $VersionSetup = Invoke-DevKit -Arguments @('setup', '-Path', $Matrix)
+    Write-Check -Condition ($VersionSetup.ExitCode -eq 0) -Message 'version mismatch does not block setup'
+    $VersionMismatch = Invoke-DevKit -Arguments @('validate', '-Path', $Matrix)
+    Write-Check -Condition ($VersionMismatch.ExitCode -eq 0) -Message 'version mismatch alone does not block validation'
+    Write-Check -Condition ($VersionMismatch.Output -match 'Version mismatch alone does not block') -Message 'version mismatch is reported as a warning'
+    $RuntimeSchema2 = New-TestRuntimeFixture -Root (Join-Path $TestRoot 'runtime-schema2') -Schema 2 -SourceRoot $script:RuntimeRoot
+    $RuntimeSchema2Result = Invoke-DevKitScript -ScriptPath (Join-Path $RuntimeSchema2 'devkit.ps1') -Arguments @('validate', '-Path', $Matrix)
+    Write-Check -Condition ($RuntimeSchema2Result.ExitCode -eq 2) -Message 'newer runtime schema is refused with exit code 2'
+    Write-Check -Condition ($RuntimeSchema2Result.Output -match 'unsupported schema') -Message 'newer runtime schema refusal is explicit'
+
+    Write-Host ''
+    Write-Host 'Test: payload enumerator' -ForegroundColor Cyan
+    $PayloadSource = Join-Path $TestRoot 'payload-source'
+    Copy-DevKitPayload -SourceRoot $DevKitRoot -DestinationRoot $PayloadSource
+    $PayloadFiles = @(Get-DevKitPayloadFiles -SourceRoot $PayloadSource)
+    Write-Check -Condition ($PayloadFiles.Count -gt 0) -Message 'payload enumerator returns files'
+    Write-Check -Condition ($PayloadFiles -contains 'devkit.ps1') -Message 'payload includes devkit.ps1'
+    Write-Check -Condition ($PayloadFiles -contains 'devkit.cmd') -Message 'payload includes devkit.cmd'
+    Write-Check -Condition ($PayloadFiles -contains 'src/Lib/Payload.ps1') -Message 'payload includes the enumerator'
+    Write-Check -Condition ($PayloadFiles -contains 'templates/project/.devkit/profile/AGENTS.md') -Message 'payload includes the project profile template'
+    Write-Check -Condition (-not ($PayloadFiles -contains 'runtime.json')) -Message 'payload excludes runtime.json'
+    Write-Check -Condition (-not ($PayloadFiles -contains 'roms_package.json')) -Message 'payload excludes roms_package.json'
+    Write-Check -Condition (-not ($PayloadFiles -match '(?i)^(tests|docs|plan|examples)/')) -Message 'payload excludes core-only trees'
+    Write-Check -Condition (-not ($PayloadFiles -match '(?i)^src/Core/')) -Message 'payload excludes core tooling'
+    $TestPaths = @($PayloadFiles | Where-Object { [string]$_ -match '(?i)test' })
+    Write-Check -Condition ($TestPaths.Count -eq 0) -Message 'payload contains no test paths'
+    $SortedPayload = @($PayloadFiles | Sort-Object)
+    Write-Check -Condition (($SortedPayload -join "`n") -eq ($PayloadFiles -join "`n")) -Message 'payload is sorted'
+    Write-Check -Condition ((@($PayloadFiles | Select-Object -Unique)).Count -eq $PayloadFiles.Count) -Message 'payload entries are unique'
+    foreach ($Case in @(
+            @{ Path = 'src/Lib/test-helper.ps1'; Label = 'test path' },
+            @{ Path = 'src/Lib/.git/config'; Label = 'Git path' },
+            @{ Path = 'src/Lib/builder.ps1'; Label = 'builder path' },
+            @{ Path = '../escape.ps1'; Label = 'parent traversal' },
+            @{ Path = '/absolute.ps1'; Label = 'absolute path' },
+            @{ Path = 'src//Lib/file.ps1'; Label = 'unnormalized path' },
+            @{ Path = 'C:/drive.ps1'; Label = 'drive path' }
+        )) {
+        $Rejected = $false
+        try {
+            $null = Test-DevKitPayloadRelativePath -RelativePath $Case.Path
+        }
+        catch {
+            $Rejected = $true
+        }
+        Write-Check -Condition $Rejected -Message ("payload rejects the {0}" -f $Case.Label)
+    }
+    $HiddenPayload = Join-Path $PayloadSource 'src/Lib/payload-hidden.ps1'
+    [System.IO.File]::WriteAllText($HiddenPayload, "# hidden`n")
+    (Get-Item -LiteralPath $HiddenPayload -Force).Attributes = [System.IO.FileAttributes]::Hidden
+    $HiddenRejected = $false
+    try {
+        $null = Get-DevKitPayloadFiles -SourceRoot $PayloadSource
+    }
+    catch {
+        $HiddenRejected = $true
+    }
+    finally {
+        (Get-Item -LiteralPath $HiddenPayload -Force).Attributes = [System.IO.FileAttributes]::Normal
+        Remove-Item -LiteralPath $HiddenPayload -Force
+    }
+    Write-Check -Condition $HiddenRejected -Message 'payload rejects hidden files'
+    $PayloadCommand = Join-Path $PayloadSource 'devkit.cmd'
+    $DisabledPayloadCommand = Join-Path $PayloadSource 'devkit.cmd.disabled'
+    Move-Item -LiteralPath $PayloadCommand -Destination $DisabledPayloadCommand
+    $MissingRejected = $false
+    try {
+        $null = Get-DevKitPayloadFiles -SourceRoot $PayloadSource
+    }
+    catch {
+        $MissingRejected = $true
+    }
+    finally {
+        Move-Item -LiteralPath $DisabledPayloadCommand -Destination $PayloadCommand
+    }
+    Write-Check -Condition $MissingRejected -Message 'payload requires the entry wrapper'
+
+    Write-Host ''
+    Write-Host 'Test: validation command rename' -ForegroundColor Cyan
+    Assert-Path -Path (Join-Path $DevKitRoot 'src/Commands/Invoke-DevKitValidation.ps1') -Label 'renamed validation command'
+    Assert-NoPath -Path (Join-Path $DevKitRoot 'src/Commands/Test-DevKitProject.ps1') -Label 'old validation command'
+    $ValidationText = [System.IO.File]::ReadAllText((Join-Path $DevKitRoot 'src/Commands/Invoke-DevKitValidation.ps1'))
+    Write-Check -Condition ($ValidationText -match 'function Invoke-DevKitValidation') -Message 'validation function uses the new name'
+    Write-Check -Condition ($ValidationText -notmatch 'function Test-DevKitProject') -Message 'old validation function is gone'
 
     Write-Host ''
     Write-Host 'Test: Git repository' -ForegroundColor Cyan
@@ -1590,23 +1778,17 @@ try {
     Write-Check -Condition ($NoForce.ExitCode -ne 0) -Message 'setup refuses to replace a regular file without -Force'
     Write-Check -Condition ($NoForce.Output -match 'Rerun with -Force') -Message 'setup explains the -Force requirement'
 
-    $BackupRoot = Join-Path $TestRoot 'backups'
-    $env:DEVKIT_BACKUP_ROOT = $BackupRoot
-    try {
-        $Forced = Invoke-DevKit -Arguments @('setup', '-Path', $BackupProject, '-Force')
-        Write-Check -Condition ($Forced.ExitCode -eq 0) -Message "setup -Force succeeds: $($Forced.Output)"
-        $BackupFiles = @(Get-ChildItem -LiteralPath $BackupRoot -Recurse -File -Filter 'AGENTS.md' -ErrorAction SilentlyContinue)
-        Write-Check -Condition ($BackupFiles.Count -ge 1) -Message 'replaced file is backed up'
-        if ($BackupFiles.Count -ge 1) {
-            $BackupText = [System.IO.File]::ReadAllText($BackupFiles[0].FullName)
-            Write-Check -Condition ($BackupText -match 'user-owned content') -Message 'backup contains the original content'
-        }
-        $ForcedValidate = Invoke-DevKit -Arguments @('validate', '-Path', $BackupProject)
-        Write-Check -Condition ($ForcedValidate.ExitCode -eq 0) -Message 'validate passes after forced replacement'
+    $BackupRoot = Join-Path $BackupProject '.devkit/backups'
+    $Forced = Invoke-DevKit -Arguments @('setup', '-Path', $BackupProject, '-Force')
+    Write-Check -Condition ($Forced.ExitCode -eq 0) -Message "setup -Force succeeds: $($Forced.Output)"
+    $BackupFiles = @(Get-ChildItem -LiteralPath $BackupRoot -Recurse -File -Filter 'AGENTS.md' -ErrorAction SilentlyContinue)
+    Write-Check -Condition ($BackupFiles.Count -ge 1) -Message 'replaced file is backed up in .devkit/backups'
+    if ($BackupFiles.Count -ge 1) {
+        $BackupText = [System.IO.File]::ReadAllText($BackupFiles[0].FullName)
+        Write-Check -Condition ($BackupText -match 'user-owned content') -Message 'backup contains the original content'
     }
-    finally {
-        Remove-Item Env:\DEVKIT_BACKUP_ROOT -ErrorAction SilentlyContinue
-    }
+    $ForcedValidate = Invoke-DevKit -Arguments @('validate', '-Path', $BackupProject)
+    Write-Check -Condition ($ForcedValidate.ExitCode -eq 0) -Message 'validate passes after forced replacement'
 
     Write-Host ''
     Write-Host 'Test: invalid input' -ForegroundColor Cyan

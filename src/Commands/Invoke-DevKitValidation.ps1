@@ -114,25 +114,32 @@ function Assert-DevKitPrivateManifest {
     Write-Host "OK  Private data manifest: $ManifestPath" -ForegroundColor Green
 }
 
-function Test-DevKitProject {
+function Invoke-DevKitValidation {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$Path,
         [string]$ConfigPath
     )
 
-    $ProjectRoot = Get-DevKitProjectRoot -Path $Path
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
+        $ProjectRoot = Resolve-DevKitProjectRootPath -Path $Path
         $ConfigPath = Join-Path $ProjectRoot '.devkit/config.json'
+    }
+    else {
+        $ProjectRoot = Get-DevKitProjectRoot -Path $Path
     }
     $ConfigPath = Get-DevKitNormalizedPath -Path $ConfigPath
     $Config = Read-DevKitConfig -Path $ConfigPath
 
     $EngineRoot = Get-DevKitEngineRoot -ProjectRoot $ProjectRoot -Config $Config
+    $Compatibility = Assert-DevKitSchemaCompatibility -Config $Config -EngineRoot $EngineRoot
+    foreach ($Hint in @($Compatibility.Hints)) {
+        Write-Host "WARN $Hint" -ForegroundColor Yellow
+    }
     $EngineVersion = Get-DevKitEngineVersion -EngineRoot $EngineRoot
     $ConfiguredVersion = Get-DevKitEngineVersionFromConfig -Config $Config
     if ($ConfiguredVersion -ne $EngineVersion) {
-        throw "Config expects engine $ConfiguredVersion, but the installed engine is $EngineVersion. Update the config or the engine."
+        Write-Host "WARN Config expects engine $ConfiguredVersion, but the installed engine is $EngineVersion." -ForegroundColor Yellow
     }
 
     $WorkspaceRoot = Get-DevKitWorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
@@ -390,7 +397,7 @@ function Test-DevKitProject {
     }
 
     if (Test-DevKitGitRepository -Path $WorkspaceRoot) {
-        $ManagedRootPaths = @('.devkit', '.devkit/engine', '.devkit/generated', '.devkit/private', '.devkit/state.json', '.devkit/config.local.json', 'AGENTS.md', 'WORKSPACE_CONTEXT.md', '.opencode', '.openclaude')
+        $ManagedRootPaths = @('.devkit', '.devkit/generated', 'AGENTS.md', 'WORKSPACE_CONTEXT.md', '.opencode', '.openclaude')
         foreach ($ManagedPath in $ManagedRootPaths) {
             if (Test-Path -LiteralPath (Join-Path $ProjectRoot $ManagedPath)) {
                 Assert-DevKitIgnored -RepositoryPath $WorkspaceRoot -RelativePath $ManagedPath -Label "Managed root path $ManagedPath"

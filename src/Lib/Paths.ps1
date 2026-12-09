@@ -188,25 +188,3 @@ function Get-DevKitUserHome {
     }
     return Get-DevKitNormalizedPath -Path $HomePath
 }
-
-function Get-DevKitHome {
-    [CmdletBinding()]
-    param()
-
-    $Override = [System.Environment]::GetEnvironmentVariable('DEVKIT_HOME')
-    if (-not [string]::IsNullOrWhiteSpace($Override)) {
-        return Get-DevKitNormalizedPath -Path $Override
-    }
-    return Join-Path (Get-DevKitUserHome) '.devkit'
-}
-
-function Get-DevKitDefaultBackupRoot {
-    [CmdletBinding()]
-    param()
-
-    $Override = [System.Environment]::GetEnvironmentVariable('DEVKIT_BACKUP_ROOT')
-    if (-not [string]::IsNullOrWhiteSpace($Override)) {
-        return Get-DevKitNormalizedPath -Path $Override
-    }
-    return Join-Path (Get-DevKitHome) 'backups'
-}

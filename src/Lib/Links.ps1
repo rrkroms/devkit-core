@@ -206,6 +206,32 @@ function Copy-DevKitPath {
     Copy-Item -LiteralPath $SourcePath -Destination $DestinationPath -Recurse -Force
 }
 
+function Get-DevKitProjectBackupRoot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    $Current = Split-Path -Parent (Get-DevKitNormalizedPath -Path $Path)
+    while (-not [string]::IsNullOrWhiteSpace($Current)) {
+        if ((Split-Path -Leaf $Current) -eq '.devkit') {
+            return (Join-Path $Current 'backups')
+        }
+        $DevKitDir = Join-Path $Current '.devkit'
+        if (Test-Path -LiteralPath $DevKitDir -PathType Container) {
+            return (Join-Path $DevKitDir 'backups')
+        }
+        $Parent = Split-Path -Parent $Current
+        if ($Parent -eq $Current) {
+            break
+        }
+        $Current = $Parent
+    }
+
+    $Fallback = Join-Path ([System.IO.Path]::GetTempPath()) 'devkit-backups'
+    return (Get-DevKitNormalizedPath -Path $Fallback)
+}
+
 function Backup-DevKitPath {
     [CmdletBinding()]
     param(
@@ -214,7 +240,7 @@ function Backup-DevKitPath {
     )
 
     if ([string]::IsNullOrWhiteSpace($BackupRoot)) {
-        $BackupRoot = Get-DevKitDefaultBackupRoot
+        $BackupRoot = Get-DevKitProjectBackupRoot -Path $Path
     }
     $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $Suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)

@@ -38,7 +38,7 @@ function Find-DevKitProjectRoot {
         $Current = $Parent
     }
 
-    throw "Not inside a DevKit project: '$Path'. Run devkit init or devkit setup first."
+    throw 'Not a DevKit project. Run devkit init in the project root.'
 }
 
 function Get-DevKitProjectGitSettings {

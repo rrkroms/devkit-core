@@ -153,6 +153,8 @@ if (-not (Test-Path -LiteralPath $ModulePath -PathType Leaf)) {
 
 try {
     Import-Module $ModulePath -Force
+    Assert-DevKitRuntimeCommand
+    Assert-DevKitPortableOwner -ProjectRoot $ProjectPath
     $GitResult = Invoke-DevKitProjectGitCommand `
         -Path $ProjectPath `
         -ConfigPath $ConfigPath `

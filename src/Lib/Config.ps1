@@ -7,8 +7,8 @@ function New-DevKitDefaultConfig {
         [Parameter(Mandatory = $true)][string]$ProjectId,
         [Parameter(Mandatory = $true)][string]$ProjectName,
         [ValidateSet('plain', 'multi-repo', 'superproject', 'mixed')][string]$WorkspaceKind = 'plain',
-        [ValidateSet('vendored', 'global')][string]$EngineMode = 'vendored',
-        [string]$EngineVersion = '0.3.0',
+        [ValidateSet('system', 'portable')][string]$EngineMode = 'system',
+        [string]$EngineVersion = '',
         [bool]$OpenCode = $true,
         [bool]$OpenClaude = $false,
         [string]$CoreRepository = '',
@@ -16,8 +16,16 @@ function New-DevKitDefaultConfig {
         [string]$ReportRemote = ''
     )
 
+    if ([string]::IsNullOrWhiteSpace($EngineVersion)) {
+        $EngineVersion = '0.0.0'
+        if (-not [string]::IsNullOrWhiteSpace($script:DevKitVersionPath) -and
+            (Test-Path -LiteralPath $script:DevKitVersionPath -PathType Leaf)) {
+            $EngineVersion = ((Get-Content -LiteralPath $script:DevKitVersionPath -Raw).Trim())
+        }
+    }
+
     return [pscustomobject]@{
-        schemaVersion = 1
+        schemaVersion = 2
         project       = [pscustomobject]@{
             id   = $ProjectId
             name = $ProjectName
@@ -67,8 +75,14 @@ function Test-DevKitConfig {
     )
 
     $SchemaVersion = Get-DevKitProperty -Object $Config -Name 'schemaVersion'
-    if ($null -eq $SchemaVersion -or [int]$SchemaVersion -ne 1) {
-        throw "Config '$ConfigPath' has unsupported schemaVersion '$SchemaVersion'. Expected 1."
+    if ($null -eq $SchemaVersion -or [int]$SchemaVersion -ne 2) {
+        if ($null -ne $SchemaVersion -and [int]$SchemaVersion -eq 1) {
+            throw 'Unsupported config schema 1. DevKit has no earlier project data; run devkit init in a new directory.'
+        }
+        if ($null -ne $SchemaVersion -and [int]$SchemaVersion -gt 2) {
+            throw "Config '$ConfigPath' has schema $SchemaVersion, which is newer than this runtime (schema 2). Install a newer DevKit with: roms install devkit:=<version>"
+        }
+        throw "Config '$ConfigPath' has unsupported schemaVersion '$SchemaVersion'. Expected 2."
     }
 
     $Project = Get-DevKitProperty -Object $Config -Name 'project'
@@ -85,9 +99,9 @@ function Test-DevKitConfig {
     }
 
     $Engine = Get-DevKitProperty -Object $Config -Name 'engine'
-    $EngineMode = [string](Get-DevKitProperty -Object $Engine -Name 'mode' -Default 'vendored')
-    if ($EngineMode -notin @('vendored', 'global')) {
-        throw "Config '$ConfigPath' has invalid engine.mode '$EngineMode'. Use 'vendored' or 'global'."
+    $EngineMode = [string](Get-DevKitProperty -Object $Engine -Name 'mode' -Default 'system')
+    if ($EngineMode -notin @('system', 'portable')) {
+        throw "Config '$ConfigPath' has invalid engine.mode '$EngineMode'. Use 'system' or 'portable'."
     }
     $EngineVersion = [string](Get-DevKitProperty -Object $Engine -Name 'version' -Default '')
     if ([string]::IsNullOrWhiteSpace($EngineVersion)) {

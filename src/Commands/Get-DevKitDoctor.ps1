@@ -32,6 +32,26 @@ function Get-DevKitDoctor {
         Write-Host ("OK  {0}" -f $GitVersion) -ForegroundColor Green
     }
 
+    try {
+        $Role = Get-DevKitRole
+        Write-Host ("OK  Role: {0}" -f $Role) -ForegroundColor Green
+        $RuntimeRoot = Get-DevKitRuntimeRoot
+        $RuntimeVersion = Get-DevKitRuntimeVersion -RuntimeRoot $RuntimeRoot
+        Write-Host ("OK  Runtime: {0} ({1})" -f $RuntimeRoot, $RuntimeVersion) -ForegroundColor Green
+        $RuntimePayload = Test-DevKitRuntimePayload -RuntimeRoot $RuntimeRoot
+        if ($RuntimePayload.Ok) {
+            Write-Host ("OK  Payload: {0} files" -f $RuntimePayload.Files.Count) -ForegroundColor Green
+        }
+        else {
+            $Failures += "Runtime payload is incomplete: $($RuntimePayload.Missing -join ', ')."
+            Write-Host ("FAIL Runtime payload is incomplete: {0}" -f ($RuntimePayload.Missing -join ', ')) -ForegroundColor Red
+        }
+    }
+    catch {
+        $Failures += $_.Exception.Message
+        Write-Host ("FAIL {0}" -f $_.Exception.Message) -ForegroundColor Red
+    }
+
     $TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('devkit-doctor-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null
     try {
@@ -67,11 +87,16 @@ function Get-DevKitDoctor {
 
     $ProjectRoot = $null
     try {
-        $ProjectRoot = Get-DevKitProjectRoot -Path $Path
+        $ProjectRoot = Find-DevKitProjectRoot -Path $Path
     }
     catch {
-        $Warnings += "Project path is not a directory: '$Path'."
-        Write-Host ("WARN Project path is not a directory: {0}" -f $Path) -ForegroundColor Yellow
+        try {
+            $ProjectRoot = Get-DevKitProjectRoot -Path $Path
+        }
+        catch {
+            $Warnings += "Project path is not a directory: '$Path'."
+            Write-Host ("WARN Project path is not a directory: {0}" -f $Path) -ForegroundColor Yellow
+        }
     }
 
     if ($ProjectRoot) {
@@ -80,13 +105,25 @@ function Get-DevKitDoctor {
             try {
                 $Config = Read-DevKitConfig -Path $ConfigPath
                 Write-Host ("OK  Config: {0}" -f $ConfigPath) -ForegroundColor Green
+                $EngineMode = Get-DevKitConfigEngineMode -Config $Config
+                Write-Host ("OK  Engine mode: {0}" -f $EngineMode) -ForegroundColor Green
                 $EngineRoot = Get-DevKitEngineRoot -ProjectRoot $ProjectRoot -Config $Config
                 $EngineVersion = Get-DevKitEngineVersion -EngineRoot $EngineRoot
                 $ConfiguredVersion = Get-DevKitEngineVersionFromConfig -Config $Config
                 Write-Host ("OK  Engine: {0} ({1})" -f $EngineRoot, $EngineVersion) -ForegroundColor Green
+                $Compatibility = Assert-DevKitSchemaCompatibility -Config $Config -EngineRoot $EngineRoot
+                foreach ($Hint in @($Compatibility.Hints)) {
+                    $Warnings += $Hint
+                    Write-Host ("WARN {0}" -f $Hint) -ForegroundColor Yellow
+                }
+                $Payload = Test-DevKitRuntimePayload -RuntimeRoot $EngineRoot
+                if (-not $Payload.Ok) {
+                    $Failures += "Engine payload is incomplete: $($Payload.Missing -join ', ')."
+                    Write-Host ("FAIL Engine payload is incomplete: {0}" -f ($Payload.Missing -join ', ')) -ForegroundColor Red
+                }
                 if ($ConfiguredVersion -ne $EngineVersion) {
-                    $Failures += "Config expects engine $ConfiguredVersion but $EngineVersion is installed."
-                    Write-Host ("FAIL Engine version mismatch: config {0}, installed {1}" -f $ConfiguredVersion, $EngineVersion) -ForegroundColor Red
+                    $Warnings += "Config expects engine $ConfiguredVersion but $EngineVersion is installed."
+                    Write-Host ("WARN Engine version mismatch: config {0}, installed {1}" -f $ConfiguredVersion, $EngineVersion) -ForegroundColor Yellow
                 }
                 $WorkspaceRoot = Get-DevKitWorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
                 if (Test-Path -LiteralPath $WorkspaceRoot -PathType Container) {

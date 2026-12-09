@@ -1,44 +1,6 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-function Copy-DevKitEnginePayload {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$SourceRoot,
-        [Parameter(Mandatory = $true)][string]$DestinationRoot,
-        [switch]$Force
-    )
-
-    if (Test-DevKitSamePath -FirstPath $SourceRoot -SecondPath $DestinationRoot) {
-        return
-    }
-
-    if (Test-Path -LiteralPath $DestinationRoot) {
-        if (-not $Force) {
-            throw "Engine destination already exists: '$DestinationRoot'. Rerun with -Force to replace it."
-        }
-        $HasEngine = Test-Path -LiteralPath (Join-Path $DestinationRoot 'devkit.ps1') -PathType Leaf
-        $HasEntries = $null -ne (Get-ChildItem -LiteralPath $DestinationRoot -Force | Select-Object -First 1)
-        if (-not $HasEngine -and $HasEntries) {
-            throw "Refusing to replace '$DestinationRoot' because it is not empty and does not look like a DevKit engine. Remove it manually."
-        }
-        Remove-DevKitPath -Path $DestinationRoot
-    }
-    New-Item -ItemType Directory -Path $DestinationRoot -Force | Out-Null
-
-    foreach ($ItemName in @('devkit.ps1', 'devkit-git.ps1', 'VERSION', 'src', 'templates', 'docs')) {
-        $SourcePath = Join-Path $SourceRoot $ItemName
-        if (-not (Test-Path -LiteralPath $SourcePath)) {
-            throw "Engine payload item is missing: '$SourcePath'"
-        }
-        Copy-Item -LiteralPath $SourcePath -Destination $DestinationRoot -Recurse -Force
-    }
-
-    if (-not (Test-Path -LiteralPath (Join-Path $DestinationRoot 'devkit.ps1') -PathType Leaf)) {
-        throw "Engine payload copy failed: '$(Join-Path $DestinationRoot 'devkit.ps1')' is missing."
-    }
-}
-
 function Initialize-DevKitProject {
     [CmdletBinding()]
     param(
@@ -46,7 +8,7 @@ function Initialize-DevKitProject {
         [string]$ProjectId,
         [string]$ProjectName,
         [ValidateSet('plain', 'multi-repo', 'superproject', 'mixed')][string]$WorkspaceKind = 'plain',
-        [ValidateSet('vendored', 'global')][string]$EngineMode = 'vendored',
+        [ValidateSet('system', 'portable')][string]$EngineMode = 'system',
         [string[]]$PrivateData = @('none'),
         [bool]$OpenCode = $true,
         [bool]$OpenClaude = $false,
@@ -65,6 +27,18 @@ function Initialize-DevKitProject {
     $ProjectRoot = Get-DevKitProjectRoot -Path $Path
     $DevKitDir = Join-Path $ProjectRoot '.devkit'
     $ConfigPath = Join-Path $DevKitDir 'config.json'
+
+    $Ancestor = Split-Path -Parent $ProjectRoot
+    while (-not [string]::IsNullOrWhiteSpace($Ancestor)) {
+        if (Test-Path -LiteralPath (Join-Path $Ancestor '.devkit/config.json') -PathType Leaf) {
+            throw "Refusing to initialize nested DevKit state: '$ProjectRoot' is inside the DevKit project '$Ancestor'."
+        }
+        $Parent = Split-Path -Parent $Ancestor
+        if ($Parent -eq $Ancestor) {
+            break
+        }
+        $Ancestor = $Parent
+    }
 
     $ExistingMaintainer = $null
     if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
@@ -157,7 +131,8 @@ function Initialize-DevKitProject {
         Write-DevKitTextFile -Path $ContextTarget -Content $Content
     }
 
-    $EngineVersion = ((Get-Content -LiteralPath (Join-Path $script:DevKitSourceRoot 'VERSION') -Raw).Trim())
+    $EngineVersion = Get-DevKitRuntimeVersion -RuntimeRoot $script:DevKitSourceRoot
+    $RuntimeReports = Get-DevKitRuntimeReportSettings -RuntimeRoot $script:DevKitSourceRoot
 
     $ExplicitCoreRepository = $CoreRepository
     $ExplicitReportRemote = $ReportRemote
@@ -175,36 +150,8 @@ function Initialize-DevKitProject {
     if (-not [string]::IsNullOrWhiteSpace($ExplicitReportRemote)) {
         $ReportRemote = $ExplicitReportRemote.Trim()
     }
-
-    if ([string]::IsNullOrWhiteSpace($CoreRepository)) {
-        $MarkerPath = Join-Path $script:DevKitSourceRoot '.devkit-core-source'
-        if (Test-Path -LiteralPath $MarkerPath -PathType Leaf) {
-            $MarkerValue = (Get-Content -LiteralPath $MarkerPath -Raw).Trim()
-            if (-not [string]::IsNullOrWhiteSpace($MarkerValue) -and
-                $MarkerValue -notmatch '[\x00-\x1f]' -and
-                [System.IO.Path]::IsPathRooted($MarkerValue)) {
-                $MarkerValue = Get-DevKitNormalizedPath -Path $MarkerValue
-                if ((Test-Path -LiteralPath (Join-Path $MarkerValue 'VERSION') -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $MarkerValue 'devkit-git.ps1') -PathType Leaf)) {
-                    $CoreRepository = $MarkerValue
-                }
-            }
-        }
-    }
-    if ([string]::IsNullOrWhiteSpace($CoreRepository)) {
-        $SourceRoot = Get-DevKitNormalizedPath -Path $script:DevKitSourceRoot
-        $SourceParent = Split-Path -Parent $SourceRoot
-        $SourceParentName = Split-Path -Leaf $SourceParent
-        $SourceIsVendoredEngine = ((Split-Path -Leaf $SourceRoot) -eq 'engine') -and ($SourceParentName -eq '.devkit')
-        if (-not $SourceIsVendoredEngine) {
-            $CoreRepository = $SourceRoot
-        }
-    }
-    if ([string]::IsNullOrWhiteSpace($CoreRepository)) {
-        $EnvironmentCore = [System.Environment]::GetEnvironmentVariable('DEVKIT_CORE_REPOSITORY')
-        if (-not [string]::IsNullOrWhiteSpace($EnvironmentCore)) {
-            $CoreRepository = Get-DevKitNormalizedPath -Path $EnvironmentCore
-        }
+    if ([string]::IsNullOrWhiteSpace($ReportRemote) -and -not [string]::IsNullOrWhiteSpace($RuntimeReports.ReportRemote)) {
+        $ReportRemote = $RuntimeReports.ReportRemote
     }
     if ([string]::IsNullOrWhiteSpace($ReportTarget) -and -not [string]::IsNullOrWhiteSpace($CoreRepository)) {
         if (Test-Path -LiteralPath (Join-Path $CoreRepository '.git')) {
@@ -237,9 +184,23 @@ function Initialize-DevKitProject {
 
     Write-DevKitConfig -Config $Config -Path $ConfigPath
 
-    if ($EngineMode -eq 'vendored') {
+    if ($EngineMode -eq 'portable') {
         $EngineDestination = Join-Path $DevKitDir 'engine'
-        Copy-DevKitEnginePayload -SourceRoot $script:DevKitSourceRoot -DestinationRoot $EngineDestination -Force:$Force
+        if (-not (Test-DevKitSamePath -FirstPath $script:DevKitSourceRoot -SecondPath $EngineDestination)) {
+            if (Test-Path -LiteralPath $EngineDestination) {
+                if (-not $Force) {
+                    throw "Portable engine destination already exists: '$EngineDestination'. Rerun with -Force to replace it."
+                }
+                $HasEngine = Test-DevKitRuntimeRoot -Path $EngineDestination
+                $HasEntries = $null -ne (Get-ChildItem -LiteralPath $EngineDestination -Force | Select-Object -First 1)
+                if (-not $HasEngine -and $HasEntries) {
+                    throw "Refusing to replace '$EngineDestination' because it is not empty and does not look like a DevKit runtime. Remove it manually."
+                }
+                Remove-DevKitPath -Path $EngineDestination
+            }
+            New-Item -ItemType Directory -Path $EngineDestination -Force | Out-Null
+            $null = Copy-DevKitRuntime -SourceRoot $script:DevKitSourceRoot -DestinationRoot $EngineDestination
+        }
     }
 
     $GitSettings = Get-DevKitProjectGitSettings -Config $Config -ConfigPath $ConfigPath

@@ -8,18 +8,21 @@ function Get-DevKitEngineRoot {
         [Parameter(Mandatory = $true)]$Config
     )
 
-    $Engine = Get-DevKitProperty -Object $Config -Name 'engine'
-    $Mode = [string](Get-DevKitProperty -Object $Engine -Name 'mode' -Default 'vendored')
-    if ($Mode -eq 'vendored') {
+    $Mode = Get-DevKitConfigEngineMode -Config $Config
+    if ($Mode -eq 'portable') {
+        Assert-DevKitPortableOwner -ProjectRoot $ProjectRoot
         $EngineRoot = Join-Path $ProjectRoot '.devkit/engine'
+        if (-not (Test-DevKitRuntimeRoot -Path $EngineRoot)) {
+            throw "Portable DevKit engine not found at '$EngineRoot'. Run devkit init -EngineMode portable or devkit update."
+        }
+    }
+    elseif ($Mode -eq 'system') {
+        $EngineRoot = Get-DevKitRuntimeRoot
     }
     else {
-        $EngineRoot = Join-Path (Get-DevKitHome) 'engine'
+        throw "Unsupported DevKit engine mode '$Mode'. Use 'system' or 'portable'."
     }
 
-    if (-not (Test-Path -LiteralPath (Join-Path $EngineRoot 'devkit.ps1') -PathType Leaf)) {
-        throw "DevKit engine not found at '$EngineRoot'. Run 'devkit init' for vendored mode or bootstrap/Install-DevKit.ps1 for global mode."
-    }
     return Get-DevKitNormalizedPath -Path $EngineRoot
 }
 

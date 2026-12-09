@@ -10,7 +10,7 @@ param(
 
     [switch]$Force,
 
-    [ValidateSet('vendored', 'global')]
+    [ValidateSet('system', 'portable')]
     [string]$EngineMode,
 
     [ValidateSet('plain', 'multi-repo', 'superproject', 'mixed')]
@@ -96,7 +96,7 @@ function Show-DevKitHelp {
     Write-Host '  -ProjectId <id>            Lowercase kebab-case project id'
     Write-Host '  -ProjectName <name>        Display name'
     Write-Host '  -WorkspaceKind <kind>      plain | multi-repo | superproject | mixed'
-    Write-Host '  -EngineMode <mode>         vendored (default) | global'
+    Write-Host '  -EngineMode <mode>         system (default) | portable'
     Write-Host '  -PrivateData <list>        docs,datasets,secrets,none (comma separated)'
     Write-Host '  -NoOpenCode                Do not generate OpenCode config'
     Write-Host '  -OpenClaude                Generate OpenClaude config'
@@ -137,13 +137,20 @@ function Show-DevKitHelp {
 }
 
 try {
+    if ($Command -ne 'help') {
+        Assert-DevKitRuntimeCommand
+        if ($Command -ne 'version') {
+            Assert-DevKitPortableOwner -ProjectRoot $Path
+        }
+    }
+
     switch ($Command) {
         'init' {
             if (-not $PSBoundParameters.ContainsKey('WorkspaceKind')) {
                 $WorkspaceKind = 'plain'
             }
             if (-not $PSBoundParameters.ContainsKey('EngineMode')) {
-                $EngineMode = 'vendored'
+                $EngineMode = 'system'
             }
             $Selections = @()
             foreach ($Item in $PrivateData) {
@@ -193,7 +200,13 @@ try {
             if ($Config) {
                 $ValidateArguments.ConfigPath = $Config
             }
-            Test-DevKitProject @ValidateArguments
+            try {
+                Invoke-DevKitValidation @ValidateArguments
+            }
+            catch {
+                Write-Host ("FAIL {0}" -f $_.Exception.Message) -ForegroundColor Red
+                exit 2
+            }
         }
         'doctor' {
             $Doctor = Get-DevKitDoctor -Path $Path
@@ -251,14 +264,11 @@ try {
             }
         }
         'version' {
-            $VersionPath = Join-Path $PSScriptRoot 'VERSION'
-            if (-not (Test-Path -LiteralPath $VersionPath -PathType Leaf)) {
-                throw "VERSION file not found: '$VersionPath'"
-            }
-            Write-Host ((Get-Content -LiteralPath $VersionPath -Raw).Trim())
+            $RuntimeRoot = Get-DevKitRuntimeRoot
+            Write-Host (Get-DevKitRuntimeVersion -RuntimeRoot $RuntimeRoot)
         }
         'private' {
-            $ProjectRoot = Get-DevKitProjectRoot -Path $Path
+            $ProjectRoot = Resolve-DevKitProjectRootPath -Path $Path
             switch ($PrivateAction) {
                 'collect' {
                     if ([string]::IsNullOrWhiteSpace($PrivateSource)) {
@@ -337,7 +347,7 @@ try {
             }
         }
         'report' {
-            $ProjectRoot = Get-DevKitProjectRoot -Path $Path
+            $ProjectRoot = Resolve-DevKitProjectRootPath -Path $Path
             switch ($ReportAction) {
                 'write' {
                     $ReportPath = Write-DevKitProjectReport `

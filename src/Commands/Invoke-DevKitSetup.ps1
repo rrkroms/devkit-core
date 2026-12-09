@@ -253,7 +253,7 @@ function Invoke-DevKitSetup {
     $State = [pscustomobject]@{
         schemaVersion = 1
         projectId     = $ProjectId
-        engineMode    = [string](Get-DevKitProperty -Object (Get-DevKitProperty -Object $Config -Name 'engine') -Name 'mode' -Default 'vendored')
+        engineMode    = [string](Get-DevKitProperty -Object (Get-DevKitProperty -Object $Config -Name 'engine') -Name 'mode' -Default 'system')
         engineVersion = $EngineVersion
         generatedAt   = (Get-Date).ToString('o')
         configHash    = Get-DevKitGeneratedHash -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
@@ -294,6 +294,6 @@ function Invoke-DevKitSetup {
     }
 
     if (-not $SkipValidate) {
-        Test-DevKitProject -Path $ProjectRoot -ConfigPath $ConfigPath
+        Invoke-DevKitValidation -Path $ProjectRoot -ConfigPath $ConfigPath
     }
 }
