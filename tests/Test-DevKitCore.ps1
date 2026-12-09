@@ -879,6 +879,8 @@ try {
     $ManifestPath = Join-Path $PrivateEngine '.devkit/private/manifest.json'
     Assert-Path -Path $ManifestPath -Label 'private manifest'
     Assert-Path -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after collection'
+    $CollectedSourceItem = Get-Item -LiteralPath (Join-Path $PrivateEngine 'notes/research.md') -Force
+    Write-Check -Condition ([bool]($CollectedSourceItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) -Message 'private source is a link after collection'
     $Manifest = [System.IO.File]::ReadAllText($ManifestPath) | ConvertFrom-Json
     $ManifestEntries = @($Manifest.entries)
     Write-Check -Condition ($ManifestEntries.Count -eq 1) -Message 'manifest records one private entry'
@@ -886,9 +888,12 @@ try {
     Write-Check -Condition ($PrivateEntry.source -eq 'notes/research.md') -Message 'manifest records the source path'
     Write-Check -Condition ($PrivateEntry.destination -eq '.devkit/private/collected/research.md') -Message 'manifest records the destination path'
     Write-Check -Condition ($PrivateEntry.sha256 -match '^[0-9a-f]{64}$') -Message 'manifest records a SHA-256 hash'
-    Write-Check -Condition ($PrivateEntry.status -eq 'collected') -Message 'manifest records the collected status'
+    Write-Check -Condition ($PrivateEntry.status -eq 'linked') -Message 'manifest records the linked status'
+    Write-Check -Condition ($PrivateEntry.kind -eq 'file' -and $PrivateEntry.linkType -eq 'file') -Message 'manifest records file link semantics'
     $SourceHash = (Get-FileHash -LiteralPath (Join-Path $PrivateEngine 'notes/research.md') -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Check -Condition ($PrivateEntry.sha256 -eq $SourceHash) -Message 'manifest hash matches the source'
+    $PrivateEngineExclude = Get-TestExcludeText -RepositoryPath $PrivateEngine
+    Write-Check -Condition ($PrivateEngineExclude -match [regex]::Escape('/notes/research.md')) -Message 'collected source is excluded locally'
     $TrackedCopy = Invoke-TestGit -RepositoryPath (Join-Path $PrivateEngine '.devkit') -Arguments @('ls-files', '--', 'private/collected/research.md', 'private/manifest.json')
     Write-Check -Condition ($TrackedCopy.ExitCode -eq 0 -and @($TrackedCopy.Output).Count -eq 2) -Message 'private copy and manifest are committed'
     $PrivateEngineStatus = Get-TestGitStatus -RepositoryPath (Join-Path $PrivateEngine '.devkit')
@@ -922,6 +927,7 @@ try {
     $Prune = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'prune', '-PrivateId', $PrivateEntry.id, '-Approve')
     Write-Check -Condition ($Prune.ExitCode -eq 0) -Message "private prune succeeds: $($Prune.Output)"
     Assert-NoPath -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after prune'
+    Assert-Path -Path $CollectedCopy -Label 'private copy after prune'
     $VerifyPruned = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'verify')
     Write-Check -Condition ($VerifyPruned.ExitCode -eq 0) -Message 'private verify accepts a pruned entry'
 
@@ -932,11 +938,193 @@ try {
     $Restore = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'restore', '-PrivateId', $PrivateEntry.id, '-Approve')
     Write-Check -Condition ($Restore.ExitCode -eq 0) -Message "private restore succeeds: $($Restore.Output)"
     Assert-Path -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after restore'
+    $RestoredSourceItem = Get-Item -LiteralPath (Join-Path $PrivateEngine 'notes/research.md') -Force
+    Write-Check -Condition (-not [bool]($RestoredSourceItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) -Message 'restored source is a real copy'
     Assert-Content -Path (Join-Path $PrivateEngine 'notes/research.md') -Pattern 'research body' -Label 'restored source content is intact'
+    Assert-Path -Path $CollectedCopy -Label 'private copy after restore'
     $VerifyRestored = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'verify')
     Write-Check -Condition ($VerifyRestored.ExitCode -eq 0) -Message 'private verify accepts a restored entry'
     $ListRestored = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'list')
     Write-Check -Condition ($ListRestored.Output -match 'restored') -Message 'private list shows the restored status'
+
+    Write-Host ''
+    Write-Host 'Test: private directory link' -ForegroundColor Cyan
+    $PrivateDirProject = Join-Path $TestRoot 'private-directory-project'
+    New-TestGitRepository -Path $PrivateDirProject
+    $PrivateDirInit = Invoke-DevKit -Arguments @(
+        'init', '-Path', $PrivateDirProject,
+        '-ProjectId', 'private-directory-project',
+        '-ProjectName', 'Private Directory Project'
+    )
+    Write-Check -Condition ($PrivateDirInit.ExitCode -eq 0) -Message "private directory init succeeds: $($PrivateDirInit.Output)"
+    $PrivateDirDataset = Join-Path $PrivateDirProject 'datasets/raw'
+    New-Item -ItemType Directory -Path $PrivateDirDataset -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $PrivateDirDataset 'a.txt'), "alpha`n")
+    [System.IO.File]::WriteAllText((Join-Path $PrivateDirDataset 'b.txt'), "beta`n")
+    New-Item -ItemType Directory -Path (Join-Path $PrivateDirDataset 'empty') -Force | Out-Null
+
+    $DirCollect = Invoke-DevKit -Arguments @(
+        'private', '-Path', $PrivateDirProject, '-PrivateAction', 'collect',
+        '-PrivateSource', 'datasets/raw', '-PrivateDestination', 'datasets/raw', '-Approve'
+    )
+    Write-Check -Condition ($DirCollect.ExitCode -eq 0) -Message "directory collect succeeds: $($DirCollect.Output)"
+    $DirStore = Join-Path $PrivateDirProject '.devkit/private/datasets/raw'
+    Assert-Path -Path (Join-Path $DirStore 'a.txt') -Label 'directory store file a'
+    Assert-Path -Path (Join-Path $DirStore 'b.txt') -Label 'directory store file b'
+    Assert-Path -Path (Join-Path $DirStore 'empty') -Label 'directory store keeps an empty subdirectory'
+    $DirSourceItem = Get-Item -LiteralPath $PrivateDirDataset -Force
+    Write-Check -Condition ([bool]($DirSourceItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) -Message 'directory source is one entry link'
+    $DirManifest = [System.IO.File]::ReadAllText((Join-Path $PrivateDirProject '.devkit/private/manifest.json')) | ConvertFrom-Json
+    $DirEntry = @($DirManifest.entries)[0]
+    Write-Check -Condition ($DirEntry.kind -eq 'directory' -and $DirEntry.linkType -eq 'entry-folder') -Message 'manifest records entry-folder semantics'
+    Write-Check -Condition ($DirEntry.status -eq 'linked') -Message 'directory entry is linked'
+    $DirExclude = Get-TestExcludeText -RepositoryPath $PrivateDirProject
+    Write-Check -Condition ($DirExclude -match [regex]::Escape('/datasets/raw')) -Message 'directory source is excluded locally'
+
+    [System.IO.File]::WriteAllText((Join-Path $PrivateDirDataset 'c.txt'), "gamma`n")
+    Assert-Path -Path (Join-Path $DirStore 'c.txt') -Label 'new file is visible through the directory link'
+    Remove-Item -LiteralPath (Join-Path $PrivateDirDataset 'c.txt') -Force
+
+    $DirVerify = Invoke-DevKit -Arguments @('private', '-Path', $PrivateDirProject, '-PrivateAction', 'verify')
+    Write-Check -Condition ($DirVerify.ExitCode -eq 0) -Message "directory verify succeeds: $($DirVerify.Output)"
+    $DirPrune = Invoke-DevKit -Arguments @('private', '-Path', $PrivateDirProject, '-PrivateAction', 'prune', '-PrivateId', $DirEntry.id, '-Approve')
+    Write-Check -Condition ($DirPrune.ExitCode -eq 0) -Message "directory prune succeeds: $($DirPrune.Output)"
+    Assert-NoPath -Path $PrivateDirDataset -Label 'directory source after prune'
+    Assert-Path -Path (Join-Path $DirStore 'a.txt') -Label 'directory store after prune'
+    $DirRestore = Invoke-DevKit -Arguments @('private', '-Path', $PrivateDirProject, '-PrivateAction', 'restore', '-PrivateId', $DirEntry.id, '-Approve')
+    Write-Check -Condition ($DirRestore.ExitCode -eq 0) -Message "directory restore succeeds: $($DirRestore.Output)"
+    Assert-Content -Path (Join-Path $PrivateDirDataset 'a.txt') -Pattern 'alpha' -Label 'directory restore keeps content'
+    $DirRestoredItem = Get-Item -LiteralPath $PrivateDirDataset -Force
+    Write-Check -Condition (-not [bool]($DirRestoredItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) -Message 'restored directory is a real copy'
+    Assert-Path -Path (Join-Path $PrivateDirDataset 'empty') -Label 'directory restore keeps an empty subdirectory'
+    Assert-Path -Path (Join-Path $DirStore 'b.txt') -Label 'directory store after restore'
+
+    Write-Host ''
+    Write-Host 'Test: private legacy manifest' -ForegroundColor Cyan
+    $PrivateLegacy = Join-Path $TestRoot 'private-legacy-project'
+    New-TestGitRepository -Path $PrivateLegacy
+    $PrivateLegacyInit = Invoke-DevKit -Arguments @(
+        'init', '-Path', $PrivateLegacy,
+        '-ProjectId', 'private-legacy-project',
+        '-ProjectName', 'Private Legacy Project'
+    )
+    Write-Check -Condition ($PrivateLegacyInit.ExitCode -eq 0) -Message "private legacy init succeeds: $($PrivateLegacyInit.Output)"
+    $LegacySource = Join-Path $PrivateLegacy 'legacy.txt'
+    $LegacyStore = Join-Path $PrivateLegacy '.devkit/private/collected/legacy.txt'
+    $LegacyManifestPath = Join-Path $PrivateLegacy '.devkit/private/manifest.json'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $LegacyStore) -Force | Out-Null
+    [System.IO.File]::WriteAllText($LegacySource, "legacy body`n")
+    Copy-Item -LiteralPath $LegacySource -Destination $LegacyStore
+    $LegacyHash = (Get-FileHash -LiteralPath $LegacySource -Algorithm SHA256).Hash.ToLowerInvariant()
+    $LegacyPayload = [ordered]@{
+        schema  = 1
+        entries = @([ordered]@{
+            id          = 'legacy000001'
+            source      = 'legacy.txt'
+            destination = '.devkit/private/collected/legacy.txt'
+            sha256      = $LegacyHash
+            size        = (Get-Item -LiteralPath $LegacySource -Force).Length
+            collectedAt = (Get-Date).ToUniversalTime().ToString('o')
+            status      = 'collected'
+            prunedAt    = ''
+            restoredAt  = ''
+        })
+    }
+    [System.IO.File]::WriteAllText($LegacyManifestPath, (($LegacyPayload | ConvertTo-Json -Depth 10) + [Environment]::NewLine))
+    $LegacyAdd = Invoke-TestGit -RepositoryPath (Join-Path $PrivateLegacy '.devkit') -Arguments @('add', '--', 'private/collected/legacy.txt', 'private/manifest.json')
+    Write-Check -Condition ($LegacyAdd.ExitCode -eq 0) -Message 'legacy fixture stages the store and manifest'
+    $LegacyCommit = Invoke-TestGit -RepositoryPath (Join-Path $PrivateLegacy '.devkit') -Arguments @('-c', 'user.name=DevKit Tests', '-c', 'user.email=devkit@example.invalid', 'commit', '-m', 'Legacy fixture')
+    Write-Check -Condition ($LegacyCommit.ExitCode -eq 0) -Message 'legacy fixture commits the store and manifest'
+    $LegacyVerify = Invoke-DevKit -Arguments @('private', '-Path', $PrivateLegacy, '-PrivateAction', 'verify')
+    Write-Check -Condition ($LegacyVerify.ExitCode -eq 0) -Message "legacy verify accepts the collected entry: $($LegacyVerify.Output)"
+    $LegacyPrune = Invoke-DevKit -Arguments @('private', '-Path', $PrivateLegacy, '-PrivateAction', 'prune', '-PrivateId', 'legacy000001', '-Approve')
+    Write-Check -Condition ($LegacyPrune.ExitCode -eq 0) -Message "legacy prune deletes the source: $($LegacyPrune.Output)"
+    Assert-NoPath -Path $LegacySource -Label 'legacy source after prune'
+    Assert-Path -Path $LegacyStore -Label 'legacy store after prune'
+    $LegacyManifest = [System.IO.File]::ReadAllText($LegacyManifestPath) | ConvertFrom-Json
+    $LegacyEntry = @($LegacyManifest.entries)[0]
+    Write-Check -Condition ($LegacyManifest.schema -eq 1) -Message 'legacy manifest keeps schema 1'
+    Write-Check -Condition ($LegacyEntry.status -eq 'pruned') -Message 'legacy prune records the pruned status'
+    $LegacyRestore = Invoke-DevKit -Arguments @('private', '-Path', $PrivateLegacy, '-PrivateAction', 'restore', '-PrivateId', 'legacy000001', '-Approve')
+    Write-Check -Condition ($LegacyRestore.ExitCode -eq 0) -Message "legacy restore copies the source back: $($LegacyRestore.Output)"
+    Assert-Content -Path $LegacySource -Pattern 'legacy body' -Label 'legacy restore keeps content'
+    $LegacyRestoredItem = Get-Item -LiteralPath $LegacySource -Force
+    Write-Check -Condition (-not [bool]($LegacyRestoredItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) -Message 'legacy restore is a real copy'
+    Assert-Path -Path $LegacyStore -Label 'legacy store after restore'
+
+    Write-Host ''
+    Write-Host 'Test: private data caps' -ForegroundColor Cyan
+    $PrivateCaps = Join-Path $TestRoot 'private-caps-project'
+    New-TestGitRepository -Path $PrivateCaps
+    $PrivateCapsInit = Invoke-DevKit -Arguments @(
+        'init', '-Path', $PrivateCaps,
+        '-ProjectId', 'private-caps-project',
+        '-ProjectName', 'Private Caps Project'
+    )
+    Write-Check -Condition ($PrivateCapsInit.ExitCode -eq 0) -Message "private caps init succeeds: $($PrivateCapsInit.Output)"
+    $CapsBig = Join-Path $PrivateCaps 'big.bin'
+    [System.IO.File]::WriteAllBytes($CapsBig, [byte[]]::new(20))
+    $CapsFileError = ''
+    try {
+        Invoke-DevKitPrivateCollect -ProjectRoot $PrivateCaps -Source 'big.bin' -MaxFileBytes 10 -MaxTotalBytes 100 -Approve | Out-Null
+    }
+    catch {
+        $CapsFileError = $_.Exception.Message
+    }
+    Write-Check -Condition ($CapsFileError -match 'per file') -Message 'per-file cap is enforced'
+    Write-Check -Condition ($CapsFileError -match 'datasets mount') -Message 'per-file cap points to a datasets mount'
+    Write-Check -Condition (Test-Path -LiteralPath $CapsBig -PathType Leaf) -Message 'capped source is untouched'
+
+    $CapsTwo = Join-Path $PrivateCaps 'two'
+    New-Item -ItemType Directory -Path $CapsTwo -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $CapsTwo 'a.txt'), '12345678')
+    [System.IO.File]::WriteAllText((Join-Path $CapsTwo 'b.txt'), '12345678')
+    $CapsTotalError = ''
+    try {
+        Invoke-DevKitPrivateCollect -ProjectRoot $PrivateCaps -Source 'two' -MaxFileBytes 100 -MaxTotalBytes 10 -Approve | Out-Null
+    }
+    catch {
+        $CapsTotalError = $_.Exception.Message
+    }
+    Write-Check -Condition ($CapsTotalError -match 'across 2 files') -Message 'total cap is enforced across files'
+    $CapsForced = $false
+    try {
+        Invoke-DevKitPrivateCollect -ProjectRoot $PrivateCaps -Source 'two' -MaxFileBytes 1 -MaxTotalBytes 1 -Force -Approve | Out-Null
+        $CapsForced = $true
+    }
+    catch {
+        Write-Host "  forced collect failed: $($_.Exception.Message)" -ForegroundColor Red
+    }
+    Write-Check -Condition $CapsForced -Message 'force bypasses both caps'
+
+    Write-Host ''
+    Write-Host 'Test: private data rollback' -ForegroundColor Cyan
+    $PrivateRollback = Join-Path $TestRoot 'private-rollback-project'
+    New-TestGitRepository -Path $PrivateRollback
+    $PrivateRollbackInit = Invoke-DevKit -Arguments @(
+        'init', '-Path', $PrivateRollback,
+        '-ProjectId', 'private-rollback-project',
+        '-ProjectName', 'Private Rollback Project'
+    )
+    Write-Check -Condition ($PrivateRollbackInit.ExitCode -eq 0) -Message "private rollback init succeeds: $($PrivateRollbackInit.Output)"
+    $RollbackSource = Join-Path $PrivateRollback 'rollback.txt'
+    [System.IO.File]::WriteAllText($RollbackSource, "rollback body`n")
+    $RollbackError = ''
+    $RollbackModule = Get-Module DevKit
+    & $RollbackModule { function script:Set-DevKitLink { throw 'forced link failure' } }
+    try {
+        Invoke-DevKitPrivateCollect -ProjectRoot $PrivateRollback -Source 'rollback.txt' -Approve | Out-Null
+    }
+    catch {
+        $RollbackError = $_.Exception.Message
+    }
+    finally {
+        Import-Module (Join-Path $DevKitRoot 'src/DevKit.psd1') -Force
+    }
+    Write-Check -Condition ($RollbackError -match 'forced link failure') -Message 'link failure is reported'
+    Assert-Content -Path $RollbackSource -Pattern 'rollback body' -Label 'rollback restores the source file'
+    Assert-NoPath -Path (Join-Path $PrivateRollback '.devkit/private/collected/rollback.txt') -Label 'rollback removes the store copy'
+    Assert-NoPath -Path (Join-Path $PrivateRollback '.devkit/private/manifest.json') -Label 'rollback leaves no manifest entry'
 
     Write-Host ''
     Write-Host 'Test: report send' -ForegroundColor Cyan

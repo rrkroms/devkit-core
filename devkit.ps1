@@ -268,6 +268,7 @@ try {
                         -ProjectRoot $ProjectRoot `
                         -Source $PrivateSource `
                         -Destination $PrivateDestination `
+                        -Force:$Force `
                         -Approve:$Approve
                     foreach ($Entry in @($PrivateResult.Entries)) {
                         Write-Host ("  {0}  {1}  {2}" -f $Entry.id, $Entry.status, $Entry.source)
@@ -281,7 +282,7 @@ try {
                         throw "The private data commit failed with exit code $($PrivateResult.ExitCode)."
                     }
                     Write-Host "Manifest: $($PrivateResult.ManifestPath)"
-                    Write-Host 'Collected and committed. The original files are unchanged.' -ForegroundColor Green
+                    Write-Host 'Collected and committed. The source is now a link into .devkit/private.' -ForegroundColor Green
                 }
                 'verify' {
                     $PrivateResult = Invoke-DevKitPrivateVerify -ProjectRoot $ProjectRoot -Id $PrivateId
@@ -306,7 +307,7 @@ try {
                     if ($PrivateResult.ExitCode -ne 0) {
                         throw "The private data prune commit failed with exit code $($PrivateResult.ExitCode)."
                     }
-                    Write-Host 'Original files deleted; committed copies remain in .devkit/private.' -ForegroundColor Green
+                    Write-Host 'Source links removed; committed copies remain in .devkit/private.' -ForegroundColor Green
                 }
                 'restore' {
                     if ([string]::IsNullOrWhiteSpace($PrivateId)) {

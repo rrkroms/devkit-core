@@ -24,7 +24,7 @@ function New-DevKitPrivateManifest {
     param()
 
     return [pscustomobject]@{
-        schema  = 1
+        schema  = 2
         entries = @()
     }
 }
@@ -56,13 +56,14 @@ function Read-DevKitPrivateManifest {
         throw "Private data manifest '$Path' is not valid JSON. $($_.Exception.Message)"
     }
 
-    $Schema = Get-DevKitProperty -Object $Raw -Name 'schema'
-    if ($null -eq $Schema -or [int]$Schema -ne 1) {
-        throw "Private data manifest '$Path' has unsupported schema '$Schema'. Expected 1."
+    $SchemaValue = Get-DevKitProperty -Object $Raw -Name 'schema'
+    $SchemaNumber = 0
+    if ($null -eq $SchemaValue -or -not [int]::TryParse([string]$SchemaValue, [ref]$SchemaNumber) -or $SchemaNumber -notin @(1, 2)) {
+        throw "Private data manifest '$Path' has unsupported schema '$SchemaValue'. Expected 1 or 2."
     }
 
     return [pscustomobject]@{
-        schema  = 1
+        schema  = $SchemaNumber
         entries = @(Get-DevKitProperty -Object $Raw -Name 'entries' -Default @())
     }
 }
@@ -105,6 +106,8 @@ function Get-DevKitPrivateEntries {
             id          = [string](Get-DevKitProperty -Object $Entry -Name 'id' -Default '')
             source      = [string](Get-DevKitProperty -Object $Entry -Name 'source' -Default '')
             destination = [string](Get-DevKitProperty -Object $Entry -Name 'destination' -Default '')
+            kind        = [string](Get-DevKitProperty -Object $Entry -Name 'kind' -Default 'file')
+            linkType    = [string](Get-DevKitProperty -Object $Entry -Name 'linkType' -Default 'file')
             sha256      = [string](Get-DevKitProperty -Object $Entry -Name 'sha256' -Default '')
             size        = [long](Get-DevKitProperty -Object $Entry -Name 'size' -Default 0)
             collectedAt = [string](Get-DevKitProperty -Object $Entry -Name 'collectedAt' -Default '')
@@ -140,7 +143,8 @@ function Get-DevKitPrivateSensitiveReason {
 function Get-DevKitPrivateFileList {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)][string]$RootPath
+        [Parameter(Mandatory = $true)][string]$RootPath,
+        [switch]$RefuseSkipped
     )
 
     $Results = New-Object System.Collections.ArrayList
@@ -150,9 +154,15 @@ function Get-DevKitPrivateFileList {
         $Directory = [string]$Stack.Pop()
         foreach ($Item in @(Get-ChildItem -LiteralPath $Directory -Force -ErrorAction Stop)) {
             if ($Item.Name -eq '.git' -or $Item.Name -eq '.devkit') {
+                if ($RefuseSkipped) {
+                    throw "Refusing to collect a directory that contains '$($Item.Name)' metadata: '$($Item.FullName)'."
+                }
                 continue
             }
             if (Test-DevKitIsLink -Item $Item) {
+                if ($RefuseSkipped) {
+                    throw "Refusing to collect a directory that contains a link: '$($Item.FullName)'."
+                }
                 continue
             }
             if ($Item.PSIsContainer) {
@@ -164,6 +174,123 @@ function Get-DevKitPrivateFileList {
         }
     }
     return @($Results)
+}
+
+function Get-DevKitPrivateTreeState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RootPath
+    )
+
+    $Item = Get-Item -LiteralPath $RootPath -Force -ErrorAction Stop
+    if (-not $Item.PSIsContainer) {
+        throw "Expected a directory for the tree hash: '$RootPath'"
+    }
+
+    $Records = @()
+    $Total = [long]0
+    foreach ($File in @(Get-DevKitPrivateFileList -RootPath $RootPath)) {
+        $Relative = (Get-DevKitRelativePath -RootPath $RootPath -Path $File) -replace '\\', '/'
+        $Size = [long]((Get-Item -LiteralPath $File -Force).Length)
+        $Total += $Size
+        $Records += [pscustomobject]@{
+            Relative = $Relative
+            Hash     = Get-DevKitFileHash -Path $File
+            Size     = $Size
+        }
+    }
+
+    $Records = @($Records | Sort-Object -Property Relative)
+    $Lines = @($Records | ForEach-Object { "{0}`0{1}" -f $_.Relative, $_.Hash })
+    return [pscustomobject]@{
+        Hash  = Get-DevKitStringHash -Value ($Lines -join "`n")
+        Size  = $Total
+        Count = $Records.Count
+        Files = @($Records)
+    }
+}
+
+function Get-DevKitPrivateUnitState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    $Item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($Item.PSIsContainer) {
+        $Tree = Get-DevKitPrivateTreeState -RootPath $Path
+        return [pscustomobject]@{
+            Kind = 'directory'
+            Hash = $Tree.Hash
+            Size = $Tree.Size
+        }
+    }
+
+    return [pscustomobject]@{
+        Kind = 'file'
+        Hash = Get-DevKitFileHash -Path $Path
+        Size = [long]$Item.Length
+    }
+}
+
+function Format-DevKitPrivateSize {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][long]$Bytes
+    )
+
+    if ($Bytes -lt 1MB) {
+        return ('{0} bytes' -f $Bytes)
+    }
+    return ('{0:0.#} MB' -f ($Bytes / 1MB))
+}
+
+function Assert-DevKitPrivateSize {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Files,
+        [Parameter(Mandatory = $true)][long]$MaxFileBytes,
+        [Parameter(Mandatory = $true)][long]$MaxTotalBytes,
+        [switch]$Force
+    )
+
+    if ($Force) {
+        return
+    }
+
+    $Total = [long]0
+    foreach ($File in $Files) {
+        $Size = [long]((Get-Item -LiteralPath $File -Force).Length)
+        if ($Size -gt $MaxFileBytes) {
+            throw ("Private data is too large: {0} in '{1}' (limit {2} per file). Move datasets to a datasets mount, or rerun with -Force." -f (Format-DevKitPrivateSize -Bytes $Size), $File, (Format-DevKitPrivateSize -Bytes $MaxFileBytes))
+        }
+        $Total += $Size
+    }
+
+    if ($Total -gt $MaxTotalBytes) {
+        throw ("Private data is too large: {0} across {1} files (limit {2}). Move datasets to a datasets mount, or rerun with -Force." -f (Format-DevKitPrivateSize -Bytes $Total), @($Files).Count, (Format-DevKitPrivateSize -Bytes $MaxTotalBytes))
+    }
+}
+
+function Assert-DevKitPrivateStoreCommitted {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$Destination,
+        [Parameter(Mandatory = $true)][string]$DestinationFull
+    )
+
+    $DevKitRoot = Join-Path $ProjectRoot '.devkit'
+    $RepositoryRelative = Get-DevKitPrivateRepositoryRelativePath -ProjectRoot $ProjectRoot -Path $DestinationFull
+    $List = Invoke-DevKitScopedGit -RepositoryPath $DevKitRoot -Arguments @('ls-files', '--', $RepositoryRelative)
+    $Tracked = @($List.Output | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    if ($List.ExitCode -ne 0 -or $Tracked.Count -eq 0) {
+        throw "Collected copy is not committed: '$Destination'. Commit it before pruning the source."
+    }
+    $Status = Invoke-DevKitScopedGit -RepositoryPath $DevKitRoot -Arguments @('status', '--porcelain', '--', $RepositoryRelative)
+    if (@($Status.Output | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
+        throw "Collected copy has uncommitted changes: '$Destination'. Commit it before pruning the source."
+    }
 }
 
 function Get-DevKitPrivateRepositoryRoot {
@@ -272,7 +399,7 @@ function Assert-DevKitPrivateSource {
 
     $Files = @()
     if ($IsDirectory) {
-        $Files = @(Get-DevKitPrivateFileList -RootPath $FullPath)
+        $Files = @(Get-DevKitPrivateFileList -RootPath $FullPath -RefuseSkipped)
     }
     else {
         $Files = @($FullPath)
@@ -379,6 +506,9 @@ function Invoke-DevKitPrivateCollect {
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
         [Parameter(Mandatory = $true)][string]$Source,
         [string]$Destination = '',
+        [switch]$Force,
+        [long]$MaxFileBytes = 100MB,
+        [long]$MaxTotalBytes = 500MB,
         [switch]$Approve
     )
 
@@ -389,16 +519,70 @@ function Invoke-DevKitPrivateCollect {
     $SourceItem = Get-Item -LiteralPath $SourceFull -Force
     $SourceIsDirectory = [bool]$SourceItem.PSIsContainer
 
+    $SourceRelative = Get-DevKitPrivateProjectRelativePath -ProjectRoot $ProjectRoot -Path $SourceFull
+    $Manifest = Read-DevKitPrivateManifest -ProjectRoot $ProjectRoot -AllowMissing
+    $Entries = @(Get-DevKitPrivateEntries -Manifest $Manifest)
+    $Existing = @($Entries | Where-Object { $_.source -eq $SourceRelative } | Select-Object -First 1)
+    if ($Existing.Count -gt 0 -and $Existing[0].status -eq 'linked') {
+        $Entry = $Existing[0]
+        $DestinationFull = Resolve-DevKitProjectPath `
+            -Value $Entry.destination `
+            -ProjectRoot $ProjectRoot `
+            -EngineRoot $script:DevKitSourceRoot
+        $LinkState = Get-DevKitLinkState -LinkPath $SourceFull -TargetPath $DestinationFull
+        if (-not $LinkState.IsLink -or -not $LinkState.Matches) {
+            throw "Private data '$SourceRelative' is linked but the source link is missing or points elsewhere. Run devkit private verify."
+        }
+        if ((Get-DevKitPrivateUnitState -Path $DestinationFull).Hash -ne $Entry.sha256) {
+            throw "Private data '$SourceRelative' does not match the manifest. Run devkit private verify."
+        }
+        $CommitPaths = @('private/manifest.json')
+        $CommitPath = Get-DevKitPrivateRepositoryRelativePath -ProjectRoot $ProjectRoot -Path $DestinationFull
+        if ($CommitPaths -notcontains $CommitPath) {
+            $CommitPaths += $CommitPath
+        }
+        $Commit = Invoke-DevKitPrivateCommit `
+            -ProjectRoot $ProjectRoot `
+            -Paths $CommitPaths `
+            -Message 'Collect private data (resume)' `
+            -Approve:$Approve
+        return [pscustomobject]@{
+            ExitCode     = $Commit.ExitCode
+            Entries      = @($Entry)
+            ManifestPath = (Get-DevKitPrivateManifestPath -ProjectRoot $ProjectRoot)
+            Commit       = $Commit
+        }
+    }
+    if ($Existing.Count -gt 0) {
+        throw "Private data '$SourceRelative' already has a manifest entry with status '$($Existing[0].status)'. Run devkit private verify or devkit private list."
+    }
+
     $Files = @(Assert-DevKitPrivateSource -ProjectRoot $ProjectRoot -SourcePath $SourceFull -IsDirectory:$SourceIsDirectory)
+    Assert-DevKitPrivateSize `
+        -Files $Files `
+        -MaxFileBytes $MaxFileBytes `
+        -MaxTotalBytes $MaxTotalBytes `
+        -Force:$Force
+
     $DestinationFull = Resolve-DevKitPrivateDestination `
         -ProjectRoot $ProjectRoot `
         -Destination $Destination `
         -SourcePath $SourceFull `
         -SourceIsDirectory:$SourceIsDirectory
-
     if ($SourceIsDirectory -and (Test-Path -LiteralPath $DestinationFull -PathType Leaf)) {
         throw "Private data destination is a file, not a directory: '$DestinationFull'"
     }
+    if ($SourceIsDirectory -and (Test-Path -LiteralPath $DestinationFull -PathType Container)) {
+        throw "Private data destination already exists: '$DestinationFull'"
+    }
+    if (-not $SourceIsDirectory -and (Test-Path -LiteralPath $DestinationFull -PathType Container)) {
+        throw "Private data destination is a directory, not a file: '$DestinationFull'"
+    }
+
+    $DestinationRelative = Get-DevKitPrivateProjectRelativePath -ProjectRoot $ProjectRoot -Path $DestinationFull
+
+    $SourceState = Get-DevKitPrivateSourceState -Path $SourceFull
+    $RepositoryRoot = $SourceState.RepositoryRoot
 
     $PrivateRoot = Get-DevKitPrivateRoot -ProjectRoot $ProjectRoot
     if (-not (Test-Path -LiteralPath $PrivateRoot -PathType Container)) {
@@ -407,66 +591,46 @@ function Invoke-DevKitPrivateCollect {
 
     $StagingRoot = Join-Path $PrivateRoot ('.staging/' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $StagingRoot -Force | Out-Null
-    $Staged = @()
+    $UnitRoot = Join-Path $StagingRoot (Split-Path -Leaf $SourceFull)
+    $CreatedStore = $false
     try {
+        if ($SourceIsDirectory) {
+            Copy-Item -LiteralPath $SourceFull -Destination $UnitRoot -Recurse -Force
+        }
+        else {
+            Copy-Item -LiteralPath $SourceFull -Destination $UnitRoot -Force
+        }
+
         foreach ($File in $Files) {
-            $Relative = if ($SourceIsDirectory) {
-                Get-DevKitRelativePath -RootPath $SourceFull -Path $File
+            $StagePath = if ($SourceIsDirectory) {
+                $Relative = Get-DevKitRelativePath -RootPath $SourceFull -Path $File
+                Join-Path $UnitRoot $Relative
             }
             else {
-                Split-Path -Leaf $File
+                $UnitRoot
             }
-            $StagePath = Join-Path $StagingRoot $Relative
-            $Parent = Split-Path -Parent $StagePath
-            if (-not (Test-Path -LiteralPath $Parent -PathType Container)) {
-                New-Item -ItemType Directory -Path $Parent -Force | Out-Null
+            if (-not (Test-Path -LiteralPath $StagePath -PathType Leaf)) {
+                throw "Staged file is missing: '$StagePath'."
             }
-            Copy-Item -LiteralPath $File -Destination $StagePath
             $SourceHash = Get-DevKitFileHash -Path $File
             $StageHash = Get-DevKitFileHash -Path $StagePath
             if ($SourceHash -ne $StageHash) {
                 throw "Hash mismatch while copying '$File'."
             }
-            $FinalPath = if ($SourceIsDirectory) {
-                Join-Path $DestinationFull $Relative
-            }
-            else {
-                $DestinationFull
-            }
-            $Staged += [pscustomobject]@{
-                Source   = $File
-                Stage    = $StagePath
-                Final    = Get-DevKitNormalizedPath -Path $FinalPath
-                Sha256   = $SourceHash
-                Size     = [long]((Get-Item -LiteralPath $File).Length)
-            }
         }
 
-        foreach ($Item in $Staged) {
-            if (-not (Test-DevKitPathWithin -ParentPath $PrivateRoot -ChildPath $Item.Final)) {
-                throw "Private data destination escapes .devkit/private: '$($Item.Final)'"
-            }
-            if (Test-Path -LiteralPath $Item.Final -PathType Leaf) {
-                if ((Get-DevKitFileHash -Path $Item.Final) -ne $Item.Sha256) {
-                    throw "A different file already exists at '$($Item.Final)'. Refusing to overwrite it."
-                }
-            }
-            elseif (Test-Path -LiteralPath $Item.Final -PathType Container) {
-                throw "Private data destination is a directory: '$($Item.Final)'"
+        if (-not $SourceIsDirectory -and (Test-Path -LiteralPath $DestinationFull -PathType Leaf)) {
+            if ((Get-DevKitFileHash -Path $DestinationFull) -ne (Get-DevKitFileHash -Path $UnitRoot)) {
+                throw "A different file already exists at '$DestinationFull'. Refusing to overwrite it."
             }
         }
-
-        foreach ($Item in $Staged) {
-            $Parent = Split-Path -Parent $Item.Final
-            if (-not (Test-Path -LiteralPath $Parent -PathType Container)) {
-                New-Item -ItemType Directory -Path $Parent -Force | Out-Null
+        else {
+            $DestinationParent = Split-Path -Parent $DestinationFull
+            if (-not [string]::IsNullOrWhiteSpace($DestinationParent) -and -not (Test-Path -LiteralPath $DestinationParent -PathType Container)) {
+                New-Item -ItemType Directory -Path $DestinationParent -Force | Out-Null
             }
-            if (Test-Path -LiteralPath $Item.Final -PathType Leaf) {
-                Remove-Item -LiteralPath $Item.Stage -Force
-            }
-            else {
-                Move-Item -LiteralPath $Item.Stage -Destination $Item.Final
-            }
+            Move-Item -LiteralPath $UnitRoot -Destination $DestinationFull
+            $CreatedStore = $true
         }
     }
     finally {
@@ -475,56 +639,85 @@ function Invoke-DevKitPrivateCollect {
         }
     }
 
-    $Manifest = Read-DevKitPrivateManifest -ProjectRoot $ProjectRoot -AllowMissing
-    $Entries = @(Get-DevKitPrivateEntries -Manifest $Manifest)
-    $Collected = @()
-    $CommitPaths = @('private/manifest.json')
-    $Now = (Get-Date).ToUniversalTime().ToString('o')
-
-    foreach ($Item in $Staged) {
-        $SourceRelative = Get-DevKitPrivateProjectRelativePath -ProjectRoot $ProjectRoot -Path $Item.Source
-        $DestinationRelative = Get-DevKitPrivateProjectRelativePath -ProjectRoot $ProjectRoot -Path $Item.Final
-        $Existing = @($Entries | Where-Object { $_.source -eq $SourceRelative -and $_.status -eq 'collected' } | Select-Object -First 1)
-        if ($Existing.Count -gt 0) {
-            $Entry = $Existing[0]
-            if ($Entry.sha256 -ne $Item.Sha256) {
-                throw "Private data '$SourceRelative' is already collected with a different hash. Run devkit private verify."
-            }
-            $Collected += $Entry
+    $LinkKind = if ($SourceIsDirectory) { 'Directory' } else { 'File' }
+    $LinkType = if ($SourceIsDirectory) { 'entry-folder' } else { 'file' }
+    try {
+        if ($SourceIsDirectory) {
+            Remove-DevKitTree -Path $SourceFull
         }
         else {
-            $Entry = [pscustomobject]@{
-                id          = [guid]::NewGuid().ToString('N').Substring(0, 12)
-                source      = $SourceRelative
-                destination = $DestinationRelative
-                sha256      = $Item.Sha256
-                size        = $Item.Size
-                collectedAt = $Now
-                status      = 'collected'
-                prunedAt    = ''
-                restoredAt  = ''
-            }
-            $Entries += $Entry
-            $Collected += $Entry
+            Remove-Item -LiteralPath $SourceFull -Force
         }
-        $CommitPath = Get-DevKitPrivateRepositoryRelativePath -ProjectRoot $ProjectRoot -Path $Item.Final
-        if ($CommitPaths -notcontains $CommitPath) {
-            $CommitPaths += $CommitPath
+        Set-DevKitLink -LinkPath $SourceFull -TargetPath $DestinationFull -Kind $LinkKind | Out-Null
+        if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+            $ExcludeEntry = Get-DevKitExcludeEntry -BasePath $RepositoryRoot -TargetPath $SourceFull
+            if (-not [string]::IsNullOrWhiteSpace($ExcludeEntry)) {
+                Add-DevKitGitExcludeEntries -RepositoryPath $RepositoryRoot -Entries @($ExcludeEntry) | Out-Null
+            }
         }
     }
+    catch {
+        $Failure = $_
+        try {
+            $Partial = Get-Item -LiteralPath $SourceFull -Force -ErrorAction SilentlyContinue
+            if ($null -ne $Partial -and (Test-DevKitIsLink -Item $Partial)) {
+                Remove-DevKitLinkPath -Path $SourceFull
+            }
+        }
+        catch {
+        }
+        try {
+            if (-not (Test-Path -LiteralPath $SourceFull) -and (Test-Path -LiteralPath $DestinationFull)) {
+                if ($CreatedStore) {
+                    Move-Item -LiteralPath $DestinationFull -Destination $SourceFull
+                }
+                else {
+                    Copy-DevKitPath -SourcePath $DestinationFull -DestinationPath $SourceFull
+                }
+            }
+        }
+        catch {
+            throw "Private data rollback failed. The collected copy remains at '$DestinationFull'. $($_.Exception.Message)"
+        }
+        throw $Failure
+    }
 
+    $UnitState = Get-DevKitPrivateUnitState -Path $DestinationFull
+    $Now = (Get-Date).ToUniversalTime().ToString('o')
+    $Entry = [pscustomobject]@{
+        id          = [guid]::NewGuid().ToString('N').Substring(0, 12)
+        source      = $SourceRelative
+        destination = $DestinationRelative
+        kind        = if ($SourceIsDirectory) { 'directory' } else { 'file' }
+        linkType    = $LinkType
+        sha256      = $UnitState.Hash
+        size        = $UnitState.Size
+        collectedAt = $Now
+        status      = 'linked'
+        prunedAt    = ''
+        restoredAt  = ''
+    }
+
+    $Entries += $Entry
     $Manifest.entries = @($Entries)
+    $Manifest.schema = 2
     Write-DevKitPrivateManifest -ProjectRoot $ProjectRoot -Manifest $Manifest
+
+    $CommitPaths = @('private/manifest.json')
+    $CommitPath = Get-DevKitPrivateRepositoryRelativePath -ProjectRoot $ProjectRoot -Path $DestinationFull
+    if ($CommitPaths -notcontains $CommitPath) {
+        $CommitPaths += $CommitPath
+    }
 
     $Commit = Invoke-DevKitPrivateCommit `
         -ProjectRoot $ProjectRoot `
         -Paths $CommitPaths `
-        -Message ("Collect private data ({0} files)" -f $Collected.Count) `
+        -Message ("Collect private data ({0} files)" -f $Files.Count) `
         -Approve:$Approve
 
     return [pscustomobject]@{
         ExitCode     = $Commit.ExitCode
-        Entries      = $Collected
+        Entries      = @($Entry)
         ManifestPath = (Get-DevKitPrivateManifestPath -ProjectRoot $ProjectRoot)
         Commit       = $Commit
     }
@@ -557,21 +750,48 @@ function Invoke-DevKitPrivateVerify {
             -Value $Entry.source `
             -ProjectRoot $ProjectRoot `
             -EngineRoot $script:DevKitSourceRoot
+        $IsDirectory = $Entry.kind -eq 'directory'
 
         $DestinationHash = ''
         $DestinationOk = $false
-        if (Test-Path -LiteralPath $DestinationFull -PathType Leaf) {
+        if ($IsDirectory) {
+            if (Test-Path -LiteralPath $DestinationFull -PathType Container) {
+                $DestinationState = Get-DevKitPrivateTreeState -RootPath $DestinationFull
+                $DestinationHash = $DestinationState.Hash
+                $DestinationOk = $DestinationHash -eq $Entry.sha256
+            }
+        }
+        elseif (Test-Path -LiteralPath $DestinationFull -PathType Leaf) {
             $DestinationHash = Get-DevKitFileHash -Path $DestinationFull
             $DestinationOk = $DestinationHash -eq $Entry.sha256
         }
 
         $SourceOk = $true
-        if ($Entry.status -eq 'collected' -or $Entry.status -eq 'restored') {
-            $SourceOk = (Test-Path -LiteralPath $SourceFull -PathType Leaf) -and
-                ((Get-DevKitFileHash -Path $SourceFull) -eq $Entry.sha256)
-        }
-        elseif ($Entry.status -eq 'pruned') {
-            $SourceOk = -not (Test-Path -LiteralPath $SourceFull)
+        switch ($Entry.status) {
+            'linked' {
+                $LinkState = Get-DevKitLinkState -LinkPath $SourceFull -TargetPath $DestinationFull
+                $SourceOk = [bool]$LinkState.IsLink -and [bool]$LinkState.Matches
+            }
+            'pruned' {
+                $SourceOk = -not (Test-Path -LiteralPath $SourceFull)
+            }
+            'restored' {
+                if ($IsDirectory) {
+                    $SourceOk = (Test-Path -LiteralPath $SourceFull -PathType Container) -and
+                        ((Get-DevKitPrivateTreeState -RootPath $SourceFull).Hash -eq $Entry.sha256)
+                }
+                else {
+                    $SourceOk = (Test-Path -LiteralPath $SourceFull -PathType Leaf) -and
+                        ((Get-DevKitFileHash -Path $SourceFull) -eq $Entry.sha256)
+                }
+            }
+            'collected' {
+                $SourceOk = (Test-Path -LiteralPath $SourceFull -PathType Leaf) -and
+                    ((Get-DevKitFileHash -Path $SourceFull) -eq $Entry.sha256)
+            }
+            default {
+                $SourceOk = $false
+            }
         }
 
         $Ok = $DestinationOk -and $SourceOk
@@ -582,6 +802,7 @@ function Invoke-DevKitPrivateVerify {
             Id              = $Entry.id
             Source          = $Entry.source
             Destination     = $Entry.destination
+            Kind            = $Entry.kind
             Status          = $Entry.status
             DestinationOk   = $DestinationOk
             SourceOk        = $SourceOk
@@ -609,7 +830,7 @@ function Get-DevKitPrivatePruneTargets {
     $Manifest = Read-DevKitPrivateManifest -ProjectRoot $ProjectRoot
     $Entries = @(Get-DevKitPrivateEntries -Manifest $Manifest)
     if ($All) {
-        $Targets = @($Entries | Where-Object { $_.status -eq 'collected' })
+        $Targets = @($Entries | Where-Object { $_.status -in @('linked', 'collected') })
     }
     elseif (-not [string]::IsNullOrWhiteSpace($Id)) {
         $Targets = @($Entries | Where-Object { $_.id -eq $Id })
@@ -641,18 +862,17 @@ function Invoke-DevKitPrivatePrune {
     )
 
     if (-not $Approve) {
-        throw 'Pruning deletes the original files. Rerun with -Approve only after the collected copy is committed.'
+        throw 'Pruning removes the source link and keeps the private copy. Rerun with -Approve only after the collected copy is committed.'
     }
 
     $Selection = Get-DevKitPrivatePruneTargets -ProjectRoot $ProjectRoot -Id $Id -All:$All
-    $DevKitRoot = Join-Path $ProjectRoot '.devkit'
     $Pruned = @()
     $Prepared = @()
     $Now = (Get-Date).ToUniversalTime().ToString('o')
 
     foreach ($Entry in $Selection.Targets) {
-        if ($Entry.status -ne 'collected') {
-            throw "Private data entry '$($Entry.id)' is not in the collected state."
+        if ($Entry.status -notin @('linked', 'collected')) {
+            throw "Private data entry '$($Entry.id)' is not in the linked or collected state."
         }
         $DestinationFull = Resolve-DevKitProjectPath `
             -Value $Entry.destination `
@@ -662,22 +882,45 @@ function Invoke-DevKitPrivatePrune {
             -Value $Entry.source `
             -ProjectRoot $ProjectRoot `
             -EngineRoot $script:DevKitSourceRoot
+        $IsDirectory = $Entry.kind -eq 'directory'
 
-        if (-not (Test-Path -LiteralPath $DestinationFull -PathType Leaf)) {
-            throw "Collected copy is missing: '$($Entry.destination)'. Run devkit private verify."
+        if ($IsDirectory) {
+            if (-not (Test-Path -LiteralPath $DestinationFull -PathType Container)) {
+                throw "Collected copy is missing: '$($Entry.destination)'. Run devkit private verify."
+            }
+            if ((Get-DevKitPrivateTreeState -RootPath $DestinationFull).Hash -ne $Entry.sha256) {
+                throw "Collected copy does not match the manifest: '$($Entry.destination)'. Run devkit private verify."
+            }
         }
-        if ((Get-DevKitFileHash -Path $DestinationFull) -ne $Entry.sha256) {
-            throw "Collected copy does not match the manifest: '$($Entry.destination)'. Run devkit private verify."
+        else {
+            if (-not (Test-Path -LiteralPath $DestinationFull -PathType Leaf)) {
+                throw "Collected copy is missing: '$($Entry.destination)'. Run devkit private verify."
+            }
+            if ((Get-DevKitFileHash -Path $DestinationFull) -ne $Entry.sha256) {
+                throw "Collected copy does not match the manifest: '$($Entry.destination)'. Run devkit private verify."
+            }
         }
 
-        $RepositoryRelative = Get-DevKitPrivateRepositoryRelativePath -ProjectRoot $ProjectRoot -Path $DestinationFull
-        $Tracked = Invoke-DevKitScopedGit -RepositoryPath $DevKitRoot -Arguments @('ls-files', '--error-unmatch', '--', $RepositoryRelative)
-        if ($Tracked.ExitCode -ne 0) {
-            throw "Collected copy is not committed: '$($Entry.destination)'. Commit it before pruning the source."
-        }
-        $Status = Invoke-DevKitScopedGit -RepositoryPath $DevKitRoot -Arguments @('status', '--porcelain', '--', $RepositoryRelative)
-        if (@($Status.Output | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
-            throw "Collected copy has uncommitted changes: '$($Entry.destination)'. Commit it before pruning the source."
+        Assert-DevKitPrivateStoreCommitted `
+            -ProjectRoot $ProjectRoot `
+            -Destination $Entry.destination `
+            -DestinationFull $DestinationFull
+
+        if ($Entry.status -eq 'linked') {
+            $LinkState = Get-DevKitLinkState -LinkPath $SourceFull -TargetPath $DestinationFull
+            if (-not $LinkState.IsLink -or -not $LinkState.Matches) {
+                throw "Source is not the expected link: '$($Entry.source)'. Run devkit private verify."
+            }
+            $State = Get-DevKitPrivateSourceState -Path $SourceFull
+            if ($State.Tracked) {
+                throw "Source link is tracked: '$($Entry.source)'. Refusing to remove it."
+            }
+            $Prepared += [pscustomobject]@{
+                Entry  = $Entry
+                Source = $SourceFull
+                Action = 'link'
+            }
+            continue
         }
 
         if (-not (Test-Path -LiteralPath $SourceFull -PathType Leaf)) {
@@ -693,15 +936,20 @@ function Invoke-DevKitPrivatePrune {
         if ($State.Dirty) {
             throw "Source has uncommitted changes: '$($Entry.source)'. Refusing to delete it."
         }
-
         $Prepared += [pscustomobject]@{
             Entry  = $Entry
             Source = $SourceFull
+            Action = 'copy'
         }
     }
 
     foreach ($Item in $Prepared) {
-        Remove-Item -LiteralPath $Item.Source -ErrorAction Stop
+        if ($Item.Action -eq 'link') {
+            Remove-DevKitLinkPath -Path $Item.Source
+        }
+        else {
+            Remove-Item -LiteralPath $Item.Source -ErrorAction Stop
+        }
         $Item.Entry.status = 'pruned'
         $Item.Entry.prunedAt = $Now
         $Pruned += $Item.Entry
@@ -713,7 +961,7 @@ function Invoke-DevKitPrivatePrune {
     $Commit = Invoke-DevKitPrivateCommit `
         -ProjectRoot $ProjectRoot `
         -Paths @('private/manifest.json') `
-        -Message ("Prune collected private data ({0} files)" -f $Pruned.Count) `
+        -Message ("Prune collected private data ({0} entries)" -f $Pruned.Count) `
         -Approve
 
     return [pscustomobject]@{
@@ -733,7 +981,7 @@ function Invoke-DevKitPrivateRestore {
     )
 
     if (-not $Approve) {
-        throw 'Restoring writes the original file back into the project. Rerun with -Approve.'
+        throw 'Restoring writes the original path back into the project. Rerun with -Approve.'
     }
 
     $Manifest = Read-DevKitPrivateManifest -ProjectRoot $ProjectRoot
@@ -746,6 +994,7 @@ function Invoke-DevKitPrivateRestore {
     if ($Entry.status -ne 'pruned') {
         throw "Private data entry '$Id' is not pruned and cannot be restored."
     }
+    $IsDirectory = $Entry.kind -eq 'directory'
 
     $SourceFull = Resolve-DevKitProjectPath `
         -Value $Entry.source `
@@ -758,21 +1007,39 @@ function Invoke-DevKitPrivateRestore {
     if (Test-Path -LiteralPath $SourceFull) {
         throw "Source already exists: '$($Entry.source)'. Refusing to overwrite it."
     }
-    if (-not (Test-Path -LiteralPath $DestinationFull -PathType Leaf)) {
-        throw "Collected copy is missing: '$($Entry.destination)'."
+
+    if ($IsDirectory) {
+        if (-not (Test-Path -LiteralPath $DestinationFull -PathType Container)) {
+            throw "Collected copy is missing: '$($Entry.destination)'."
+        }
+        if ((Get-DevKitPrivateTreeState -RootPath $DestinationFull).Hash -ne $Entry.sha256) {
+            throw "Collected copy does not match the manifest: '$($Entry.destination)'."
+        }
     }
-    if ((Get-DevKitFileHash -Path $DestinationFull) -ne $Entry.sha256) {
-        throw "Collected copy does not match the manifest: '$($Entry.destination)'."
+    else {
+        if (-not (Test-Path -LiteralPath $DestinationFull -PathType Leaf)) {
+            throw "Collected copy is missing: '$($Entry.destination)'."
+        }
+        if ((Get-DevKitFileHash -Path $DestinationFull) -ne $Entry.sha256) {
+            throw "Collected copy does not match the manifest: '$($Entry.destination)'."
+        }
     }
 
-    $Parent = Split-Path -Parent $SourceFull
-    if (-not (Test-Path -LiteralPath $Parent -PathType Container)) {
-        New-Item -ItemType Directory -Path $Parent -Force | Out-Null
+    Copy-DevKitPath -SourcePath $DestinationFull -DestinationPath $SourceFull
+    if ($IsDirectory) {
+        $RestoredHash = (Get-DevKitPrivateTreeState -RootPath $SourceFull).Hash
     }
-    Copy-Item -LiteralPath $DestinationFull -Destination $SourceFull
-    if ((Get-DevKitFileHash -Path $SourceFull) -ne $Entry.sha256) {
-        Remove-Item -LiteralPath $SourceFull -Force -ErrorAction SilentlyContinue
-        throw 'The restored file hash does not match the manifest. The copy was removed.'
+    else {
+        $RestoredHash = Get-DevKitFileHash -Path $SourceFull
+    }
+    if ($RestoredHash -ne $Entry.sha256) {
+        if ($IsDirectory) {
+            Remove-DevKitTree -Path $SourceFull -ErrorAction SilentlyContinue
+        }
+        else {
+            Remove-Item -LiteralPath $SourceFull -Force -ErrorAction SilentlyContinue
+        }
+        throw 'The restored copy hash does not match the manifest. The restored path was removed.'
     }
 
     $Entry.status = 'restored'

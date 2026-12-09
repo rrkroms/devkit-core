@@ -94,8 +94,14 @@ function Assert-DevKitPrivateManifest {
         if ($Entry.sha256 -notmatch '^[0-9a-f]{64}$') {
             throw "Private data entry '$($Entry.id)' has an invalid SHA-256 hash."
         }
-        if ($Entry.status -notin @('collected', 'pruned', 'restored')) {
+        if ($Entry.status -notin @('linked', 'pruned', 'restored', 'collected')) {
             throw "Private data entry '$($Entry.id)' has invalid status '$($Entry.status)'."
+        }
+        if ($Entry.kind -notin @('file', 'directory')) {
+            throw "Private data entry '$($Entry.id)' has invalid kind '$($Entry.kind)'."
+        }
+        if ($Entry.linkType -notin @('file', 'entry-folder')) {
+            throw "Private data entry '$($Entry.id)' has invalid link type '$($Entry.linkType)'."
         }
         $DestinationFull = Resolve-DevKitProjectPath `
             -Value $Entry.destination `
