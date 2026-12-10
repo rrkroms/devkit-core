@@ -20,7 +20,7 @@ init` or update an existing schema 2 project in place.
   },
   "engine": {
     "mode": "system",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "workspace": {
     "kind": "multi-repo",
