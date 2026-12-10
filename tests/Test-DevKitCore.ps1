@@ -17,6 +17,68 @@ Import-Module (Join-Path $DevKitRoot 'src/DevKit.psd1') -Force
 $TestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('devkit-core-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $TestRoot -Force | Out-Null
 
+$script:Checks = 0
+$script:Failures = 0
+$PowerShellExe = (Get-Process -Id $PID).Path
+
+function Find-TestRomsBuilder {
+    $Override = [System.Environment]::GetEnvironmentVariable('DEVKIT_ROMS_BUILDER')
+    if (-not [string]::IsNullOrWhiteSpace($Override)) {
+        if (-not (Test-Path -LiteralPath $Override -PathType Leaf)) {
+            throw "DEVKIT_ROMS_BUILDER does not point at builder.ps1: '$Override'"
+        }
+        return (Get-DevKitNormalizedPath -Path $Override)
+    }
+
+    $Command = Get-Command builder.ps1 -ErrorAction SilentlyContinue
+    if ($null -ne $Command) {
+        return (Get-DevKitNormalizedPath -Path $Command.Source)
+    }
+
+    $Candidates = @(
+        (Join-Path (Split-Path -Parent $DevKitRoot) 'ROMs-util/package_builder/builder.ps1'),
+        (Join-Path $DevKitRoot 'builder.ps1')
+    )
+    foreach ($Candidate in $Candidates) {
+        if (Test-Path -LiteralPath $Candidate -PathType Leaf) {
+            return (Get-DevKitNormalizedPath -Path $Candidate)
+        }
+    }
+    throw 'ROMS package builder not found. Set DEVKIT_ROMS_BUILDER to builder.ps1 or add it to PATH.'
+}
+
+function Invoke-TestPackageBuild {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceRoot,
+        [Parameter(Mandatory = $true)][string]$OutputRoot,
+        [Parameter(Mandatory = $true)][string]$BuilderPath
+    )
+
+    $BuildScript = Join-Path $DevKitRoot 'src/Core/Build-Package.ps1'
+    $Output = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File $BuildScript -SourceRoot $SourceRoot -OutputRoot $OutputRoot -BuilderPath $BuilderPath 2>&1
+    $ExitCode = $LASTEXITCODE
+    return [pscustomobject]@{
+        ExitCode = $ExitCode
+        Output   = (($Output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine)
+    }
+}
+
+function Get-TestZipEntries {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $Archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        return @($Archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+    }
+    finally {
+        $Archive.Dispose()
+    }
+}
+
 function New-TestRuntimeFixture {
     param(
         [Parameter(Mandatory = $true)][string]$Root,
@@ -43,14 +105,38 @@ function New-TestRuntimeFixture {
     return $Root
 }
 
-$script:RuntimeRoot = New-TestRuntimeFixture -Root (Join-Path $TestRoot 'runtime')
+$script:PackageVersion = ((Get-Content -LiteralPath (Join-Path $DevKitRoot 'VERSION') -Raw).Trim())
+$script:BuilderPath = Find-TestRomsBuilder
+$script:PackageSource = Join-Path $TestRoot 'package-source'
+Copy-DevKitPayload -SourceRoot $DevKitRoot -DestinationRoot $script:PackageSource
+& git -C $script:PackageSource init --quiet 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw 'Failed to initialize the package fixture Git repository.'
+}
+& git -C $script:PackageSource remote add origin 'https://github.com/rrkroms/devkit-core.git' 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw 'Failed to configure the package fixture origin.'
+}
+$script:PackageBuildRoot = Join-Path $TestRoot 'package-build'
+$script:PackageBuild = Invoke-TestPackageBuild `
+    -SourceRoot $script:PackageSource `
+    -OutputRoot $script:PackageBuildRoot `
+    -BuilderPath $script:BuilderPath
+if ($script:PackageBuild.ExitCode -ne 0) {
+    throw "Package build failed with exit code $($script:PackageBuild.ExitCode): $($script:PackageBuild.Output)"
+}
+$script:PackagePath = Join-Path $script:PackageBuildRoot "devkit-$($script:PackageVersion).rms"
+if (-not (Test-Path -LiteralPath $script:PackagePath -PathType Leaf)) {
+    throw "Package was not produced: '$script:PackagePath'"
+}
+
+$script:RuntimeRoot = Join-Path $TestRoot 'runtime'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::ExtractToDirectory($script:PackagePath, $script:RuntimeRoot)
 $DevKitScript = Join-Path $script:RuntimeRoot 'devkit.ps1'
 $GatewayScript = Join-Path $script:RuntimeRoot 'devkit-git.ps1'
 $env:DEVKIT_RUNTIME_ROOT = $script:RuntimeRoot
-
-$script:Checks = 0
-$script:Failures = 0
-$PowerShellExe = (Get-Process -Id $PID).Path
 
 function Write-Check {
     param(
@@ -265,6 +351,64 @@ try {
     $VersionResult = Invoke-DevKit -Arguments @('version')
     Write-Check -Condition ($VersionResult.ExitCode -eq 0) -Message 'version command succeeds'
     Write-Check -Condition ($VersionResult.Output.Trim() -match '^\d+\.\d+\.\d+$') -Message 'version prints a semantic version'
+    Write-Check -Condition ($VersionResult.Output.Trim() -eq $script:PackageVersion) -Message 'version matches the packaged VERSION'
+
+    Write-Host ''
+    Write-Host 'Test: package build' -ForegroundColor Cyan
+    Write-Check -Condition ($script:PackageBuild.ExitCode -eq 0) -Message "package build succeeds: $($script:PackageBuild.Output)"
+    Assert-Path -Path $script:PackagePath -Label 'package artifact'
+    $RuntimeManifestPath = Join-Path $script:RuntimeRoot 'runtime.json'
+    $PackageManifestPath = Join-Path $script:RuntimeRoot 'roms_package.json'
+    Assert-Path -Path $RuntimeManifestPath -Label 'extracted runtime manifest'
+    Assert-Path -Path $PackageManifestPath -Label 'extracted package manifest'
+    Assert-NoPath -Path (Join-Path $script:RuntimeRoot 'src/Core') -Label 'extracted core tooling'
+    Assert-NoPath -Path (Join-Path $script:RuntimeRoot 'tests') -Label 'extracted tests'
+    Assert-NoPath -Path (Join-Path $script:RuntimeRoot 'docs') -Label 'extracted docs'
+    $RuntimeManifest = [System.IO.File]::ReadAllText($RuntimeManifestPath) | ConvertFrom-Json
+    $PackageManifest = [System.IO.File]::ReadAllText($PackageManifestPath) | ConvertFrom-Json
+    Write-Check -Condition ([int]$RuntimeManifest.schema -eq 1) -Message 'runtime.json uses schema 1'
+    Write-Check -Condition ([string]$RuntimeManifest.name -eq 'devkit') -Message 'runtime.json names devkit'
+    Write-Check -Condition ([string]$RuntimeManifest.version -eq $script:PackageVersion) -Message 'runtime.json records the packaged VERSION'
+    Write-Check -Condition ([string]$RuntimeManifest.reportRemote -eq 'https://github.com/rrkroms/devkit-core/issues') -Message 'runtime.json derives the report issue URL from origin'
+    Write-Check -Condition ([string]$RuntimeManifest.reportRepo -eq 'rrkroms/devkit-core') -Message 'runtime.json derives the report repository from origin'
+    $RuntimeFiles = @($RuntimeManifest.files)
+    $ExpectedPayload = @(Get-DevKitPayloadFiles -SourceRoot $script:PackageSource)
+    Write-Check -Condition (($RuntimeFiles -join "`n") -eq ($ExpectedPayload -join "`n")) -Message 'runtime.json lists exactly the payload files'
+    Write-Check -Condition (-not ($RuntimeFiles -contains 'runtime.json')) -Message 'runtime.json does not list itself'
+    Write-Check -Condition (-not ($RuntimeFiles -contains 'roms_package.json')) -Message 'runtime.json does not list the package manifest'
+
+    Write-Check -Condition ([string]$PackageManifest.name -eq 'devkit') -Message 'roms_package.json names devkit'
+    Write-Check -Condition ([string]$PackageManifest.version -eq $script:PackageVersion) -Message 'roms_package.json copies VERSION'
+    Write-Check -Condition ([string]$PackageManifest.author -eq 'Win2Droid') -Message 'roms_package.json records the author'
+    Write-Check -Condition ([string]$PackageManifest.architecture -eq 'all') -Message 'roms_package.json targets all architectures'
+    Write-Check -Condition ([string]$PackageManifest.commandName -eq 'devkit') -Message 'roms_package.json names the devkit command'
+    Write-Check -Condition ([string]$PackageManifest.executable -eq 'devkit.cmd') -Message 'roms_package.json uses the command wrapper'
+    Write-Check -Condition ([int]$PackageManifest.priority -eq 100) -Message 'roms_package.json records priority 100'
+    $SystemDependencies = @($PackageManifest.dependencies.system)
+    Write-Check -Condition ($SystemDependencies -contains 'git') -Message 'roms_package.json requires Git'
+    Write-Check -Condition ($SystemDependencies -contains 'powershell>=5.1') -Message 'roms_package.json requires PowerShell 5.1'
+    Write-Check -Condition ($PackageManifest.PSObject.Properties.Name -notcontains 'hooks') -Message 'roms_package.json has no hooks'
+    Write-Check -Condition ($PackageManifest.PSObject.Properties.Name -notcontains 'environment_variables') -Message 'roms_package.json has no environment variables'
+    Write-Check -Condition ($PackageManifest.PSObject.Properties.Name -notcontains 'installDir') -Message 'roms_package.json has no installDir'
+
+    $ExpectedPackageFiles = @(@($RuntimeFiles) + 'runtime.json' + 'roms_package.json') | Sort-Object -Unique
+    $ManifestFiles = @($PackageManifest.files) | Sort-Object -Unique
+    Write-Check -Condition (($ManifestFiles -join "`n") -eq ($ExpectedPackageFiles -join "`n")) -Message 'roms_package.json lists the payload and both manifests'
+    $ZipEntries = @(Get-TestZipEntries -Path $script:PackagePath)
+    $UniqueEntries = @($ZipEntries | Sort-Object -Unique)
+    Write-Check -Condition ($UniqueEntries.Count -eq $ZipEntries.Count) -Message 'package has no duplicate entries'
+    Write-Check -Condition (($UniqueEntries -join "`n") -eq ($ExpectedPackageFiles -join "`n")) -Message 'package entries match runtime.json and the manifest'
+    $ForbiddenEntries = @($ZipEntries | Where-Object { $_ -match '(?i)^(src/Core|tests|docs|plan|examples|\.opencode|\.git)(/|$)' })
+    Write-Check -Condition ($ForbiddenEntries.Count -eq 0) -Message 'package excludes core, tests, docs and authoring files'
+    Write-Check -Condition ($ZipEntries -contains 'devkit.cmd') -Message 'package contains the command wrapper'
+    Write-Check -Condition (-not ($ZipEntries -contains 'README.md')) -Message 'package excludes the repository README'
+
+    $CommandPath = Join-Path $script:RuntimeRoot 'devkit.cmd'
+    $CommandOutput = & $env:ComSpec /d /c "`"$CommandPath`" version" 2>&1
+    $CommandExit = $LASTEXITCODE
+    $CommandText = ((($CommandOutput | ForEach-Object { [string]$_ }) -join "`n")).Trim()
+    Write-Check -Condition ($CommandExit -eq 0) -Message "devkit.cmd version succeeds: $CommandText"
+    Write-Check -Condition ($CommandText -eq $script:PackageVersion) -Message 'devkit.cmd prints the packaged version'
 
     Write-Host ''
     Write-Host 'Test: plain workspace' -ForegroundColor Cyan
@@ -434,6 +578,7 @@ try {
     Write-Check -Condition ([string]$PortableConfig.engine.mode -eq 'portable') -Message 'config records portable engine mode'
     Assert-Path -Path (Join-Path $Portable '.devkit/engine/runtime.json') -Label 'portable runtime manifest'
     Assert-Path -Path (Join-Path $Portable '.devkit/engine/devkit.cmd') -Label 'portable entry wrapper'
+    Assert-NoPath -Path (Join-Path $Portable '.devkit/engine/roms_package.json') -Label 'portable package manifest'
     Assert-NoPath -Path (Join-Path $Portable '.devkit/engine/tests') -Label 'portable tests'
     Assert-NoPath -Path (Join-Path $Portable '.devkit/engine/docs') -Label 'portable docs'
     Assert-NoPath -Path (Join-Path $Portable '.devkit/engine/src/Core') -Label 'portable core tooling'
