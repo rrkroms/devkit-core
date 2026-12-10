@@ -151,6 +151,8 @@ function Show-DevKitHelp {
     Write-Host '  -ReportExitCode <number>   Exit code to record'
     Write-Host '  -ReportReasonCode <token>  Machine-readable reason code'
     Write-Host '  -ReportCounts <key=n>      Numeric counts, for example checks=143,failures=2'
+    Write-Host '  -Approve                   Post with gh when the target is the DevKit default;'
+    Write-Host '                             otherwise prepare .issue.md for manual submission'
     Write-Host '  Reports are written to .devkit/reports and contain no paths or private data.'
 }
 
@@ -429,9 +431,20 @@ try {
                         Write-Host "Sent: $($SendResult.Destination)"
                         Write-Host "SHA-256: $($SendResult.Sha256)"
                     }
+                    elseif ($SendResult.Submitted) {
+                        if ([string]::IsNullOrWhiteSpace([string]$SendResult.IssueUrl)) {
+                            Write-Host "Submitted an issue to $($SendResult.Repo)."
+                        }
+                        else {
+                            Write-Host "Submitted: $($SendResult.IssueUrl)"
+                        }
+                    }
                     else {
                         Write-Host "Remote target: $($SendResult.Url)"
                         Write-Host "Issue body: $($SendResult.IssueBody)"
+                        if (-not [string]::IsNullOrWhiteSpace([string]$SendResult.Message)) {
+                            Write-Host $SendResult.Message -ForegroundColor Yellow
+                        }
                         Write-Host 'Prepared only. Nothing was uploaded or posted.' -ForegroundColor Yellow
                     }
                 }

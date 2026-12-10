@@ -266,8 +266,107 @@ function Assert-DevKitReportFile {
     return [pscustomobject]@{
         Path    = $FullPath
         Leaf    = $Leaf
+        Kind    = ($Lines[3] -replace '^- Kind: ', '')
         Content = $Content
         Sha256  = Get-DevKitFileHash -Path $FullPath
+    }
+}
+
+function Invoke-DevKitGhCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Arguments
+    )
+
+    $Command = Get-Command gh -ErrorAction SilentlyContinue
+    if ($null -eq $Command) {
+        return [pscustomobject]@{
+            Available = $false
+            ExitCode  = -1
+            Output    = @()
+        }
+    }
+
+    $Saved = @{}
+    foreach ($Name in @('GH_PROMPT_DISABLED', 'GH_NO_UPDATE_NOTIFIER')) {
+        $Saved[$Name] = [System.Environment]::GetEnvironmentVariable($Name)
+    }
+    try {
+        [System.Environment]::SetEnvironmentVariable('GH_PROMPT_DISABLED', '1')
+        [System.Environment]::SetEnvironmentVariable('GH_NO_UPDATE_NOTIFIER', '1')
+        $Previous = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $Raw = @(& gh @Arguments 2>&1)
+            $ExitCode = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $Previous
+        }
+    }
+    finally {
+        foreach ($Name in $Saved.Keys) {
+            if ([string]::IsNullOrEmpty($Saved[$Name])) {
+                Remove-Item -LiteralPath ('Env:' + $Name) -ErrorAction SilentlyContinue
+            }
+            else {
+                [System.Environment]::SetEnvironmentVariable($Name, $Saved[$Name])
+            }
+        }
+    }
+
+    $Lines = @()
+    foreach ($Item in $Raw) {
+        if ($Item -is [System.Management.Automation.ErrorRecord]) {
+            $Lines += [string]$Item.Exception.Message
+        }
+        else {
+            $Lines += [string]$Item
+        }
+    }
+
+    return [pscustomobject]@{
+        Available = $true
+        ExitCode  = $ExitCode
+        Output    = $Lines
+    }
+}
+
+function Get-DevKitDefaultReportTarget {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)]$Config
+    )
+
+    try {
+        $Settings = Get-DevKitMaintainerSettings -Config $Config
+        if (-not [string]::IsNullOrWhiteSpace($Settings.ReportTarget)) {
+            return $null
+        }
+        if ([string]::IsNullOrWhiteSpace($Settings.ReportRemote)) {
+            return $null
+        }
+        $EngineRoot = Get-DevKitEngineRoot -ProjectRoot $ProjectRoot -Config $Config
+        $RuntimeReports = Get-DevKitRuntimeReportSettings -RuntimeRoot $EngineRoot
+        if ([string]::IsNullOrWhiteSpace($RuntimeReports.ReportRemote)) {
+            return $null
+        }
+        if ($RuntimeReports.ReportRepo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+            return $null
+        }
+        $Configured = $Settings.ReportRemote.Trim().TrimEnd('/')
+        $Default = $RuntimeReports.ReportRemote.Trim().TrimEnd('/')
+        if ($Configured -ne $Default) {
+            return $null
+        }
+        return [pscustomobject]@{
+            Repo   = $RuntimeReports.ReportRepo
+            Remote = $RuntimeReports.ReportRemote
+        }
+    }
+    catch {
+        return $null
     }
 }
 
@@ -307,13 +406,47 @@ function Send-DevKitProjectReport {
             'engine metadata, command tokens, exit codes, reason codes and numeric counts.'
         ) -join [Environment]::NewLine
         Write-DevKitTextFile -Path $IssuePath -Content ($IssueBody + [Environment]::NewLine)
+
+        $DefaultTarget = Get-DevKitDefaultReportTarget -ProjectRoot $ProjectRoot -Config $Config
+        $Submitted = $false
+        $IssueUrl = ''
+        $Message = ''
+        if ($null -eq $DefaultTarget) {
+            $Message = 'The remote target is not the packaged DevKit default, so the report was prepared for manual submission.'
+        }
+        else {
+            $Gh = Invoke-DevKitGhCommand -Arguments @(
+                'issue', 'create',
+                '--repo', $DefaultTarget.Repo,
+                '--title', $Report.Kind,
+                '--body-file', $IssuePath
+            )
+            if (-not $Gh.Available) {
+                $Message = "GitHub CLI 'gh' is not installed, so the report was prepared for manual submission."
+            }
+            elseif ($Gh.ExitCode -ne 0) {
+                $Detail = @($Gh.Output | Select-Object -Last 3) -join ' '
+                $Message = "GitHub CLI could not create the issue (exit code $($Gh.ExitCode)). $Detail The report was prepared for manual submission."
+            }
+            else {
+                $Submitted = $true
+                $IssueUrl = [string](@($Gh.Output) |
+                        ForEach-Object { ([string]$_).Trim() } |
+                        Where-Object { $_ -match '^https?://\S+$' } |
+                        Select-Object -Last 1)
+            }
+        }
+
         return [pscustomobject]@{
             Target     = 'remote'
             Url        = $Resolved.Resolved
+            Repo       = $(if ($null -eq $DefaultTarget) { '' } else { $DefaultTarget.Repo })
             ReportPath = $Report.Path
             IssueBody  = $IssuePath
             Sha256     = $Report.Sha256
-            Submitted  = $false
+            Submitted  = $Submitted
+            IssueUrl   = $IssueUrl
+            Message    = $Message
         }
     }
 
