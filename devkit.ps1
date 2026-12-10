@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'private', 'skills', 'report', 'version', 'help')]
+    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'private', 'skills', 'update', 'report', 'version', 'help')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
@@ -97,6 +97,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit.ps1 git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit.ps1 private  -Path <project> -PrivateAction <action> [options]'
     Write-Host '  devkit.ps1 skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
+    Write-Host '  devkit.ps1 update   -Path <project> [-Force]'
     Write-Host '  devkit.ps1 report   -Path <project> [-ReportAction write|send|list] [options]'
     Write-Host '  devkit.ps1 version'
     Write-Host ''
@@ -135,6 +136,10 @@ function Show-DevKitHelp {
     Write-Host '  -SkillAction <action>      list (default) | add | remove | status'
     Write-Host '  -SkillId <id>              Catalog skill id for add or remove'
     Write-Host '  -Force                     Remove a mandatory skill'
+    Write-Host ''
+    Write-Host 'Update options:'
+    Write-Host '  Portable projects only; copies the system runtime into .devkit/engine.'
+    Write-Host '  -Force                     Downgrade when the source runtime is older'
     Write-Host ''
     Write-Host 'Reports:'
     Write-Host '  -ReportAction <action>     write (default) | send | list'
@@ -374,6 +379,18 @@ try {
                 $SkillArguments.Force = $true
             }
             Invoke-DevKitSkills @SkillArguments
+        }
+        'update' {
+            $UpdateArguments = @{
+                Path = $Path
+            }
+            if ($Config) {
+                $UpdateArguments.ConfigPath = $Config
+            }
+            if ($Force) {
+                $UpdateArguments.Force = $true
+            }
+            $null = Invoke-DevKitUpdate @UpdateArguments
         }
         'report' {
             $ProjectRoot = Resolve-DevKitProjectRootPath -Path $Path

@@ -414,6 +414,19 @@ function Set-TestSkillCatalogRef {
     Write-DevKitTextFile -Path $Path -Content (($Catalog | ConvertTo-Json -Depth 10) + [Environment]::NewLine)
 }
 
+function Set-TestRuntimeVersion {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Version
+    )
+
+    Write-DevKitTextFile -Path (Join-Path $Root 'VERSION') -Content ($Version + [Environment]::NewLine)
+    $ManifestPath = Join-Path $Root 'runtime.json'
+    $Manifest = [System.IO.File]::ReadAllText($ManifestPath) | ConvertFrom-Json
+    $Manifest.version = $Version
+    Write-DevKitTextFile -Path $ManifestPath -Content (($Manifest | ConvertTo-Json -Depth 10) + [Environment]::NewLine)
+}
+
 function Get-TestExcludeText {
     param(
         [Parameter(Mandatory = $true)][string]$RepositoryPath
@@ -853,6 +866,115 @@ try {
     $ForeignRun = Invoke-DevKitScript -ScriptPath $PortableScript -Arguments @('doctor', '-Path', $ForeignProject)
     Write-Check -Condition ($ForeignRun.ExitCode -eq 1) -Message 'portable engine refuses a foreign project'
     Write-Check -Condition ($ForeignRun.Output -match 'portable DevKit engine belongs to') -Message 'foreign project refusal names the owner'
+
+    Write-Host ''
+    Write-Host 'Test: portable update' -ForegroundColor Cyan
+    $UpdateSource = Join-Path $TestRoot 'update-source'
+    $null = Copy-DevKitRuntime -SourceRoot $script:RuntimeRoot -DestinationRoot $UpdateSource
+    Set-TestRuntimeVersion -Root $UpdateSource -Version '9.9.9'
+    $UpdateCurrentVersion = ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())
+    $PreservedPrivatePath = Join-Path $Portable '.devkit/private/keep.txt'
+    Write-DevKitTextFile -Path $PreservedPrivatePath -Content ('private state' + [Environment]::NewLine)
+    $PreservedExtensionPath = Join-Path $Portable '.devkit/skills/fixture-skill/extensions/custom/KEEP.md'
+    Write-DevKitTextFile -Path $PreservedExtensionPath -Content ('extension state' + [Environment]::NewLine)
+
+    $SystemUpdate = Invoke-DevKit -Arguments @('update', '-Path', $Plain)
+    Write-Check -Condition ($SystemUpdate.ExitCode -ne 0) -Message 'update refuses a system-mode project'
+    Write-Check -Condition ($SystemUpdate.Output -match 'portable-only') -Message 'system-mode refusal explains the scope'
+
+    $PreviousRuntimeRoot = $env:DEVKIT_RUNTIME_ROOT
+    try {
+        $env:DEVKIT_RUNTIME_ROOT = $UpdateSource
+        $Update = Invoke-DevKit -Arguments @('update', '-Path', $Portable)
+    }
+    finally {
+        $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
+    }
+    Write-Check -Condition ($Update.ExitCode -eq 0) -Message "update succeeds: $($Update.Output)"
+    Write-Check -Condition ($Update.Output -match ('Updated portable engine ' + [regex]::Escape($UpdateCurrentVersion) + ' -> 9\.9\.9')) -Message 'update reports both versions'
+    $UpdatedVersion = ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())
+    Write-Check -Condition ($UpdatedVersion -eq '9.9.9') -Message 'update replaces the portable engine'
+    $UpdatedManifest = [System.IO.File]::ReadAllText((Join-Path $Portable '.devkit/engine/runtime.json')) | ConvertFrom-Json
+    Write-Check -Condition ([string]$UpdatedManifest.version -eq '9.9.9') -Message 'updated runtime manifest matches the engine'
+    $UpdatedConfig = [System.IO.File]::ReadAllText((Join-Path $Portable '.devkit/config.json')) | ConvertFrom-Json
+    Write-Check -Condition ([string]$UpdatedConfig.engine.version -eq '9.9.9') -Message 'update records the engine version in config'
+    Assert-NoPath -Path (Join-Path $Portable '.devkit/engine.new') -Label 'update staging directory'
+    Assert-NoPath -Path (Join-Path $Portable '.devkit/engine.old') -Label 'update backup directory'
+    Assert-Content -Path $PreservedPrivatePath -Pattern 'private state' -Label 'private state after update'
+    Assert-Content -Path $PreservedExtensionPath -Pattern 'extension state' -Label 'skill extension after update'
+    $UpdatedValidate = Invoke-DevKitScript -ScriptPath $PortableScript -Arguments @('validate', '-Path', $Portable)
+    Write-Check -Condition ($UpdatedValidate.ExitCode -eq 0) -Message "updated engine validates the project: $($UpdatedValidate.Output)"
+
+    try {
+        $env:DEVKIT_RUNTIME_ROOT = $UpdateSource
+        $NoOpUpdate = Invoke-DevKit -Arguments @('update', '-Path', $Portable)
+    }
+    finally {
+        $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
+    }
+    Write-Check -Condition ($NoOpUpdate.ExitCode -eq 0) -Message 'same-version update succeeds'
+    Write-Check -Condition ($NoOpUpdate.Output -match 'already at 9\.9\.9') -Message 'same-version update is a no-op'
+
+    try {
+        $env:DEVKIT_RUNTIME_ROOT = $script:RuntimeRoot
+        $OlderUpdate = Invoke-DevKit -Arguments @('update', '-Path', $Portable)
+    }
+    finally {
+        $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
+    }
+    Write-Check -Condition ($OlderUpdate.ExitCode -ne 0) -Message 'older source is refused'
+    Write-Check -Condition ($OlderUpdate.Output -match '-Force') -Message 'older refusal names -Force'
+
+    try {
+        $env:DEVKIT_RUNTIME_ROOT = $script:RuntimeRoot
+        $Downgrade = Invoke-DevKit -Arguments @('update', '-Path', $Portable, '-Force')
+    }
+    finally {
+        $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
+    }
+    Write-Check -Condition ($Downgrade.ExitCode -eq 0) -Message "forced downgrade succeeds: $($Downgrade.Output)"
+    $DowngradeVersion = ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())
+    Write-Check -Condition ($DowngradeVersion -eq $UpdateCurrentVersion) -Message 'forced downgrade restores the source version'
+    $DowngradeConfig = [System.IO.File]::ReadAllText((Join-Path $Portable '.devkit/config.json')) | ConvertFrom-Json
+    Write-Check -Condition ([string]$DowngradeConfig.engine.version -eq $DowngradeVersion) -Message 'forced downgrade records the restored version'
+
+    $BadSource = Join-Path $TestRoot 'update-bad-source'
+    $null = Copy-DevKitRuntime -SourceRoot $script:RuntimeRoot -DestinationRoot $BadSource
+    Set-TestRuntimeVersion -Root $BadSource -Version '9.9.9'
+    Write-DevKitTextFile -Path (Join-Path $BadSource 'templates/skills/catalog.json') -Content ('{"schema":2,"skills":[]}' + [Environment]::NewLine)
+    try {
+        $env:DEVKIT_RUNTIME_ROOT = $BadSource
+        $FailedUpdate = Invoke-DevKit -Arguments @('update', '-Path', $Portable)
+    }
+    finally {
+        $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
+    }
+    Write-Check -Condition ($FailedUpdate.ExitCode -ne 0) -Message 'a failed new-engine setup fails the update'
+    Write-Check -Condition ($FailedUpdate.Output -match 'previous portable engine was restored') -Message 'rollback message is explicit'
+    $RollbackVersion = ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())
+    Write-Check -Condition ($RollbackVersion -eq $DowngradeVersion) -Message 'rollback restores the previous engine'
+    $RollbackConfig = [System.IO.File]::ReadAllText((Join-Path $Portable '.devkit/config.json')) | ConvertFrom-Json
+    Write-Check -Condition ([string]$RollbackConfig.engine.version -eq $DowngradeVersion) -Message 'rollback restores the config version'
+    Assert-NoPath -Path (Join-Path $Portable '.devkit/engine.new') -Label 'rollback staging directory'
+    Assert-NoPath -Path (Join-Path $Portable '.devkit/engine.old') -Label 'rollback backup directory'
+    Assert-Content -Path $PreservedPrivatePath -Pattern 'private state' -Label 'private state after rollback'
+    Assert-Content -Path $PreservedExtensionPath -Pattern 'extension state' -Label 'skill extension after rollback'
+    $RollbackValidate = Invoke-DevKitScript -ScriptPath $PortableScript -Arguments @('validate', '-Path', $Portable)
+    Write-Check -Condition ($RollbackValidate.ExitCode -eq 0) -Message "rolled-back engine validates the project: $($RollbackValidate.Output)"
+
+    Remove-DevKitPath -Path (Join-Path $Portable '.devkit/engine')
+    try {
+        $env:DEVKIT_RUNTIME_ROOT = $UpdateSource
+        $RestoreUpdate = Invoke-DevKit -Arguments @('update', '-Path', $Portable)
+    }
+    finally {
+        $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
+    }
+    Write-Check -Condition ($RestoreUpdate.ExitCode -eq 0) -Message "update restores a missing portable engine: $($RestoreUpdate.Output)"
+    $RestoredVersion = ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())
+    Write-Check -Condition ($RestoredVersion -eq '9.9.9') -Message 'restored portable engine has the source version'
+    $RestoredValidate = Invoke-DevKitScript -ScriptPath $PortableScript -Arguments @('validate', '-Path', $Portable)
+    Write-Check -Condition ($RestoredValidate.ExitCode -eq 0) -Message "restored portable engine validates the project: $($RestoredValidate.Output)"
 
     Write-Host ''
     Write-Host 'Test: schema matrix' -ForegroundColor Cyan
