@@ -259,6 +259,31 @@ function Add-DevKitLinkedTemplateItems {
     }
 }
 
+function Add-DevKitProjectSkillItems {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$TargetDirectory
+    )
+
+    if (-not (Test-Path -LiteralPath $TargetDirectory -PathType Container)) {
+        New-Item -ItemType Directory -Path $TargetDirectory -Force | Out-Null
+    }
+
+    $InstalledRoot = Join-Path $ProjectRoot '.devkit/skills'
+    if (Test-Path -LiteralPath $InstalledRoot -PathType Container) {
+        $Installed = @(Get-ChildItem -LiteralPath $InstalledRoot -Directory -Force |
+                Where-Object { -not $_.Name.StartsWith('.', [System.StringComparison]::Ordinal) } |
+                Sort-Object Name)
+        foreach ($Item in $Installed) {
+            $TargetPath = Join-Path $TargetDirectory $Item.Name
+            Set-DevKitLink -LinkPath $TargetPath -TargetPath $Item.FullName -Kind Directory -AllowCopy -Force | Out-Null
+        }
+    }
+
+    Add-DevKitLinkedTemplateItems -SourceDirectory (Join-Path $ProjectRoot '.devkit/profile/skills') -TargetDirectory $TargetDirectory -Kind Directory
+}
+
 function New-DevKitGeneratedOpenCode {
     [CmdletBinding()]
     param(
@@ -295,8 +320,7 @@ function New-DevKitGeneratedOpenCode {
 
     $SkillsTarget = Join-Path $OpenCodeRoot 'skills'
     New-Item -ItemType Directory -Path $SkillsTarget -Force | Out-Null
-    Add-DevKitLinkedTemplateItems -SourceDirectory (Join-Path $EngineRoot 'templates/skills') -TargetDirectory $SkillsTarget -Kind Directory
-    Add-DevKitLinkedTemplateItems -SourceDirectory (Join-Path $ProjectRoot '.devkit/profile/skills') -TargetDirectory $SkillsTarget -Kind Directory
+    Add-DevKitProjectSkillItems -ProjectRoot $ProjectRoot -TargetDirectory $SkillsTarget
 
     return $OpenCodeRoot
 }
@@ -319,7 +343,7 @@ function New-DevKitGeneratedOpenClaude {
 
     $SkillsTarget = Join-Path $OpenClaudeRoot 'skills'
     New-Item -ItemType Directory -Path $SkillsTarget -Force | Out-Null
-    Add-DevKitLinkedTemplateItems -SourceDirectory (Join-Path $EngineRoot 'templates/skills') -TargetDirectory $SkillsTarget -Kind Directory
+    Add-DevKitProjectSkillItems -ProjectRoot $ProjectRoot -TargetDirectory $SkillsTarget
 
     $RoutingSource = Join-Path $EngineRoot 'templates/openclaude/settings.routing.example.json'
     if (Test-Path -LiteralPath $RoutingSource -PathType Leaf) {

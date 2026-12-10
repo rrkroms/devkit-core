@@ -629,6 +629,28 @@ try {
     Assert-Content -Path (Join-Path $Plain '.devkit/generated/openclaude/settings.routing.example.json') -Pattern 'project-devkit' -Label 'OpenClaude routing includes project-devkit'
     Assert-Content -Path (Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md') -Pattern 'devkit-git.ps1 --devkit-project' -Label 'project-devkit agent uses the Git gateway'
     Assert-Path -Path (Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md') -Label 'OpenCode project-devkit agent'
+
+    $ProfileSkillPath = Join-Path $Plain '.devkit/profile/skills/release-notes'
+    Write-DevKitTextFile -Path (Join-Path $ProfileSkillPath 'SKILL.md') -Content @'
+---
+name: release-notes
+description: Project-authored skill fixture.
+---
+
+# Release notes
+'@
+    $SkillLinkSetup = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($SkillLinkSetup.ExitCode -eq 0) -Message "setup links project skills: $($SkillLinkSetup.Output)"
+    foreach ($TreeRoot in @('.devkit/generated/opencode/skills', '.devkit/generated/openclaude/skills')) {
+        Assert-Path -Path (Join-Path $Plain ($TreeRoot + '/fixture-skill/SKILL.md')) -Label "$TreeRoot installed skill"
+        Assert-Path -Path (Join-Path $Plain ($TreeRoot + '/fixture-skill/extensions/index.json')) -Label "$TreeRoot installed skill extensions"
+        Assert-Path -Path (Join-Path $Plain ($TreeRoot + '/release-notes/SKILL.md')) -Label "$TreeRoot profile skill"
+        Assert-NoPath -Path (Join-Path $Plain ($TreeRoot + '/catalog.json')) -Label "$TreeRoot engine catalogue"
+    }
+    Assert-Path -Path (Join-Path $Plain '.opencode/skills/fixture-skill/SKILL.md') -Label 'OpenCode root installed skill'
+    Assert-Path -Path (Join-Path $Plain '.openclaude/skills/release-notes/SKILL.md') -Label 'OpenClaude root profile skill'
+    $SkillLinkValidate = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
+    Write-Check -Condition ($SkillLinkValidate.ExitCode -eq 0) -Message "validate passes with linked project skills: $($SkillLinkValidate.Output)"
     $GeneratedOpenCode = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/generated/opencode/opencode.json')) | ConvertFrom-Json
     Write-Check -Condition ([string]$GeneratedOpenCode.default_agent -eq 'project-devkit') -Message 'OpenCode defaults to the project-devkit agent'
     $ProjectAgentText = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md'))
