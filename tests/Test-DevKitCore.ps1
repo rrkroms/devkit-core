@@ -627,7 +627,8 @@ try {
     Assert-Path -Path (Join-Path $Plain '.openclaude/agents/project-coder.md') -Label 'OpenClaude project-coder agent'
     Assert-Path -Path (Join-Path $Plain '.openclaude/agents/project-devkit.md') -Label 'OpenClaude project-devkit agent'
     Assert-Content -Path (Join-Path $Plain '.devkit/generated/openclaude/settings.routing.example.json') -Pattern 'project-devkit' -Label 'OpenClaude routing includes project-devkit'
-    Assert-Content -Path (Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md') -Pattern 'devkit-git.ps1 --devkit-project' -Label 'project-devkit agent uses the Git gateway'
+    Assert-Content -Path (Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md') -Pattern 'devkit-git\.ps1' -Label 'project-devkit agent uses the Git gateway'
+    Assert-Content -Path (Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md') -Pattern '--devkit-project' -Label 'project-devkit agent passes the project flag'
     Assert-Path -Path (Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md') -Label 'OpenCode project-devkit agent'
 
     $ProfileSkillPath = Join-Path $Plain '.devkit/profile/skills/release-notes'
@@ -660,6 +661,37 @@ description: Project-authored skill fixture.
     Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('*devkit-git.ps1*')) -Message 'project-devkit allows the Git gateway'
     $ShellAskRule = [regex]::IsMatch($ProjectAgentText, '(?s)- action: shell\r?\n\s+resource: "[^"]*"\r?\n\s+effect: ask')
     Write-Check -Condition (-not $ShellAskRule) -Message 'project-devkit has no shell ask rule'
+    Write-Check -Condition ($ProjectAgentText -match '(?m)^mode: primary\r?$') -Message 'project-devkit is a primary agent'
+    Write-Check -Condition ($ProjectAgentText -match '(?s)- action: subagent\r?\n\s+resource: "\*"\r?\n\s+effect: deny') -Message 'project-devkit denies subagents'
+    Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('*devkit.ps1 update*')) -Message 'project-devkit allows the update command'
+    Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('*devkit.ps1 skills*')) -Message 'project-devkit allows the skills command'
+    Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('devkit.cmd *')) -Message 'project-devkit allows the installed entry point'
+    Write-Check -Condition ($ProjectAgentText -match 'system runtime') -Message 'project-devkit names the system runtime'
+    Write-Check -Condition ($ProjectAgentText -match 'entry-folder junction') -Message 'project-devkit describes the directory link'
+    Write-Check -Condition ($ProjectAgentText -match 'keeps the committed private copy') -Message 'project-devkit describes prune correctly'
+    Write-Check -Condition ($ProjectAgentText -match 'gh issue create') -Message 'project-devkit describes default report submission'
+
+    $OpenClaudeAgentText = [System.IO.File]::ReadAllText((Join-Path $Plain '.openclaude/agents/project-devkit.md'))
+    Write-Check -Condition ($OpenClaudeAgentText -match 'primary agent') -Message 'OpenClaude project-devkit is a primary agent'
+    Write-Check -Condition ($OpenClaudeAgentText -match 'system runtime') -Message 'OpenClaude project-devkit names the system runtime'
+    Write-Check -Condition ($OpenClaudeAgentText -match 'devkit update') -Message 'OpenClaude project-devkit covers portable updates'
+    Write-Check -Condition ($OpenClaudeAgentText -match 'devkit skills') -Message 'OpenClaude project-devkit covers skills'
+    Write-Check -Condition ($OpenClaudeAgentText -match 'entry-folder junction') -Message 'OpenClaude project-devkit describes the directory link'
+    Write-Check -Condition ($OpenClaudeAgentText -match 'gh issue create') -Message 'OpenClaude project-devkit describes default report submission'
+    foreach ($AgentText in @($ProjectAgentText, $OpenClaudeAgentText)) {
+        Write-Check -Condition (-not ($AgentText -match '(?i)Vendored engine|Global engine|never posts|deletes the source|never deletes the original')) -Message 'project-devkit has no stale engine or private-data text'
+    }
+
+    $CoreAgentPath = Join-Path $DevKitRoot '.opencode/agents/core-maintainer.md'
+    Assert-Path -Path $CoreAgentPath -Label 'core-maintainer agent'
+    $CoreAgentText = [System.IO.File]::ReadAllText($CoreAgentPath)
+    Write-Check -Condition ($CoreAgentText -match '(?m)^mode: primary\r?$') -Message 'core-maintainer is a primary agent'
+    Write-Check -Condition ($CoreAgentText -match '(?s)- action: subagent\r?\n\s+resource: "\*"\r?\n\s+effect: deny') -Message 'core-maintainer denies subagents'
+    Write-Check -Condition ($CoreAgentText -match [regex]::Escape('pwsh *src/Core/Build-Package.ps1*')) -Message 'core-maintainer may build the package'
+    Write-Check -Condition ($CoreAgentText -match [regex]::Escape('pwsh *src/Core/SkillCatalog.ps1*')) -Message 'core-maintainer may maintain the skill catalogue'
+    Write-Check -Condition ($CoreAgentText -match [regex]::Escape('gh issue view *')) -Message 'core-maintainer may read GitHub issues'
+    Write-Check -Condition ($CoreAgentText -match 'devkit-core' -and $CoreAgentText -match 'GitHub') -Message 'core-maintainer routes reports to devkit-core issues'
+    Write-Check -Condition (-not ($CoreAgentText -match '(?i)vendored engine by default|global engine opt-in')) -Message 'core-maintainer has no vendored or global default text'
 
     Write-Host ''
     Write-Host 'Test: skills' -ForegroundColor Cyan
