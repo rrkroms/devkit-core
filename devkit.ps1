@@ -164,6 +164,24 @@ try {
         }
     }
 
+    # Commands that need Git must fail with exit code 5 (missing runtime
+    # dependency) when Git is not installed.
+    $RequiresGit = $false
+    if ($Command -in 'init', 'setup', 'git') {
+        $RequiresGit = $true
+    }
+    if ($Command -eq 'private' -and $PrivateAction -in 'collect', 'prune', 'restore') {
+        $RequiresGit = $true
+    }
+    if ($Command -eq 'skills' -and @('add', 'remove') -contains $SkillAction) {
+        $RequiresGit = $true
+    }
+    if ($RequiresGit -and -not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Write-Host 'FAIL Git was not found in PATH.' -ForegroundColor Red
+        Write-Host 'This command requires Git (missing runtime dependency).' -ForegroundColor Red
+        exit 5
+    }
+
     switch ($Command) {
         'init' {
             if (-not $PSBoundParameters.ContainsKey('WorkspaceKind')) {
@@ -422,11 +440,22 @@ try {
                     if ([string]::IsNullOrWhiteSpace($ReportPath)) {
                         throw 'Pass -ReportPath with the local report to send.'
                     }
-                    $SendResult = Send-DevKitProjectReport `
-                        -ProjectRoot $ProjectRoot `
-                        -ReportPath $ReportPath `
-                        -Target $SendTarget `
-                        -Approve:$Approve
+                    try {
+                        $SendResult = Send-DevKitProjectReport `
+                            -ProjectRoot $ProjectRoot `
+                            -ReportPath $ReportPath `
+                            -Target $SendTarget `
+                            -Approve:$Approve
+                    }
+                    catch {
+                        if ($_.Exception.Message -match 'separate decision') {
+                            Write-Host ("FAIL {0}" -f $_.Exception.Message) -ForegroundColor Red
+                            Write-Host 'APPROVAL REQUIRED : report send requires -Approve.' -ForegroundColor Yellow
+                            Write-Host 'Rerun the same command with -Approve to send this report.' -ForegroundColor Yellow
+                            exit 3
+                        }
+                        throw
+                    }
                     if ($SendResult.Target -eq 'local') {
                         Write-Host "Sent: $($SendResult.Destination)"
                         Write-Host "SHA-256: $($SendResult.Sha256)"

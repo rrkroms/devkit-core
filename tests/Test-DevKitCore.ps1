@@ -1933,7 +1933,7 @@ description: Project-authored skill fixture.
         'report', '-Path', $ReportProject, '-ReportAction', 'send',
         '-ReportPath', $ReportPath, '-SendTarget', 'local'
     )
-    Write-Check -Condition ($SendNoApprove.ExitCode -ne 0) -Message 'report send requires approval'
+    Write-Check -Condition ($SendNoApprove.ExitCode -eq 3) -Message 'report send requires approval'
     Write-Check -Condition ($SendNoApprove.Output -match 'separate decision') -Message 'report send approval message is explicit'
     Assert-NoPath -Path (Join-Path $ReportCore 'reports/inbox') -Label 'unapproved local inbox'
 
@@ -2597,6 +2597,21 @@ description: Project-authored skill fixture.
     $EmptyDoctor = Invoke-DevKit -Arguments @('doctor', '-Path', $Empty)
     Write-Check -Condition ($EmptyDoctor.ExitCode -eq 0) -Message 'doctor passes on an uninitialized folder'
     Write-Check -Condition ($EmptyDoctor.Output -match 'not initialized') -Message 'doctor reports an uninitialized project'
+
+    Write-Host ''
+    Write-Host 'Test: exit code mapping' -ForegroundColor Cyan
+    $NoGitBin = Join-Path $TestRoot 'no-git-bin'
+    New-Item -ItemType Directory -Path $NoGitBin -Force | Out-Null
+    $SavedPath = $env:PATH
+    $env:PATH = $NoGitBin
+    try {
+        $NoGitInit = Invoke-DevKit -Arguments @('init', '-Path', $TestRoot, '-ProjectId', 'no-git-probe')
+        Write-Check -Condition ($NoGitInit.ExitCode -eq 5) -Message 'init without Git exits 5'
+        Write-Check -Condition ($NoGitInit.Output -match 'Git was not found') -Message 'missing Git message is explicit'
+    }
+    finally {
+        $env:PATH = $SavedPath
+    }
 
     Write-Host ''
     Write-Host 'Test: documentation consistency' -ForegroundColor Cyan

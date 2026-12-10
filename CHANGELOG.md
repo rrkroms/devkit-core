@@ -41,7 +41,8 @@
   `git.mode` to `devkit update` and `devkit skills`; `-Approve` stays scoped to
   `private`, `report send remote` and the Git gateway.
 - Documented the exit-code table. `validate` uses `2` for a validation failure;
-  the full mapping for older paths is deferred.
+  commands that require Git exit `5` when Git is missing, and `report send`
+  without `-Approve` exits `3`.
 - Updated all documentation and examples for the runtime package, schema 2,
   engine modes, skills, private move-and-link and default reports.
 

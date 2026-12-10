@@ -374,12 +374,13 @@ without running `setup`.
 | `2` | Validation failure |
 | `3` | Approval required |
 | `4` | Blocked by a safety or policy rule |
-| `5` | Reserved for a missing runtime dependency |
+| `5` | Missing runtime dependency (Git or PowerShell) |
 | other | Git passthrough for `devkit git` |
 
-`validate` always uses `2` for a validation failure. The full mapping for the
-frozen report and older Git gateway paths is deferred; commands that do not yet
-map a missing dependency to `5` report it as `1`.
+`validate` always uses `2` for a validation failure. Commands that require
+Git exit `5` when Git is not installed (missing runtime dependency), and a
+`report send` without `-Approve` exits `3`. The Git gateway passes through
+the Git exit code for any other result.
 
 ## Extensibility
 
