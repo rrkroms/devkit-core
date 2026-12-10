@@ -2597,6 +2597,51 @@ description: Project-authored skill fixture.
     $EmptyDoctor = Invoke-DevKit -Arguments @('doctor', '-Path', $Empty)
     Write-Check -Condition ($EmptyDoctor.ExitCode -eq 0) -Message 'doctor passes on an uninitialized folder'
     Write-Check -Condition ($EmptyDoctor.Output -match 'not initialized') -Message 'doctor reports an uninitialized project'
+
+    Write-Host ''
+    Write-Host 'Test: documentation consistency' -ForegroundColor Cyan
+    $DocRoot = Join-Path $DevKitRoot 'docs'
+    $DocFiles = @(
+        (Join-Path $DevKitRoot 'README.md'),
+        (Join-Path $DevKitRoot 'CHANGELOG.md')
+    )
+    $DocFiles += @(Get-ChildItem -LiteralPath $DocRoot -Filter '*.md' -File | Sort-Object Name | ForEach-Object { $_.FullName })
+    $DocText = (@($DocFiles | ForEach-Object { [System.IO.File]::ReadAllText($_) }) -join "`n")
+    $StaleDocText = @(
+        '%USERPROFILE%\.devkit',
+        'DEVKIT_HOME',
+        'DEVKIT_CORE_REPOSITORY',
+        'DEVKIT_BACKUP_ROOT',
+        'bootstrap/Install-DevKit.ps1',
+        'engine.mode = "global"',
+        '"mode": "vendored"',
+        '"schemaVersion": 1',
+        'never posts',
+        'never deletes the original'
+    )
+    foreach ($Stale in $StaleDocText) {
+        Write-Check -Condition (-not $DocText.Contains($Stale)) -Message "docs do not mention '$Stale'"
+    }
+    Write-Check -Condition ($DocText.Contains('devkit update')) -Message 'docs document devkit update'
+    Write-Check -Condition ($DocText.Contains('devkit skills')) -Message 'docs document devkit skills'
+    Write-Check -Condition ($DocText.Contains('skills/lock.json')) -Message 'docs document the skill lock'
+    Write-Check -Condition ($DocText.Contains('entry-folder')) -Message 'docs describe the private entry-folder link'
+    Write-Check -Condition ($DocText.Contains('Exit codes')) -Message 'docs contain the exit-code table'
+
+    $DocIndex = [System.IO.File]::ReadAllText((Join-Path $DocRoot 'README.md'))
+    foreach ($DocName in @('GETTING-STARTED.md', 'COMMANDS.md', 'CONFIGURATION.md', 'ARCHITECTURE.md', 'PRIVATE-DATA.md', 'TROUBLESHOOTING.md')) {
+        Write-Check -Condition ($DocIndex.Contains($DocName)) -Message "docs index links $DocName"
+        Assert-Path -Path (Join-Path $DocRoot $DocName) -Label "documentation file $DocName"
+    }
+
+    $ExampleConfigs = @(Get-ChildItem -LiteralPath (Join-Path $DevKitRoot 'examples') -Filter 'config.json' -Recurse -File)
+    Write-Check -Condition ($ExampleConfigs.Count -ge 5) -Message 'examples include every supported project shape'
+    foreach ($ExampleConfig in $ExampleConfigs) {
+        $Example = [System.IO.File]::ReadAllText($ExampleConfig.FullName) | ConvertFrom-Json
+        Write-Check -Condition ([int]$Example.schemaVersion -eq 2) -Message "example $($ExampleConfig.Directory.Name) uses schema 2"
+        Write-Check -Condition ([string]$Example.engine.mode -eq 'system') -Message "example $($ExampleConfig.Directory.Name) uses the system engine"
+        Write-Check -Condition (-not [string]::IsNullOrWhiteSpace([string]$Example.engine.version)) -Message "example $($ExampleConfig.Directory.Name) records an engine version"
+    }
 }
 catch {
     $script:Failures++

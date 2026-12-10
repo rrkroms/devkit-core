@@ -4,17 +4,22 @@ The project config lives at `.devkit/config.json`. It is the only required
 project input. DevKit reads it, generates the agent layer and writes state; it
 does not keep a list of projects anywhere else.
 
+The current schema is **2**. Schema 1 is not migrated: a schema 1 config is
+rejected, because DevKit has no earlier project data to preserve. A schema newer
+than 2 asks you to install a newer runtime. Create a new project with `devkit
+init` or update an existing schema 2 project in place.
+
 ## Full example
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "project": {
     "id": "acme-platform",
     "name": "Acme Platform"
   },
   "engine": {
-    "mode": "vendored",
+    "mode": "system",
     "version": "0.3.0"
   },
   "workspace": {
@@ -28,9 +33,9 @@ does not keep a list of projects anywhere else.
     "initialCommit": true
   },
   "maintainer": {
-    "coreRepository": "C:/tools/devkit-core",
-    "reportTarget": "C:/tools/devkit-core/reports/inbox",
-    "reportRemote": ""
+    "coreRepository": "",
+    "reportTarget": "",
+    "reportRemote": "https://github.com/rrkroms/devkit-core/issues"
   },
   "repositories": [
     {
@@ -43,9 +48,10 @@ does not keep a list of projects anywhere else.
   ],
   "folders": [
     {
-      "id": "external-docs",
+      "id": "docs",
+      "mode": "link",
       "source": "D:/project-docs",
-      "target": "docs/external",
+      "target": "docs",
       "exclude": true,
       "required": true
     }
@@ -81,7 +87,7 @@ does not keep a list of projects anywhere else.
 
 ### `schemaVersion`
 
-Required integer. The current version is `1`. A different value is rejected so
+Required integer. The current version is `2`. A different value is rejected so
 that future format changes cannot be read silently.
 
 ### `project`
@@ -98,12 +104,22 @@ filesystem name.
 
 | Field | Required | Rules |
 |---|---|---|
-| `mode` | yes | `vendored` or `global` |
-| `version` | yes | Must match the installed engine `VERSION` |
+| `mode` | yes | `system` or `portable` |
+| `version` | yes | Runtime version recorded at `init` or `update` |
 
-`vendored` resolves the engine at `<project>/.devkit/engine`. `global` resolves
-it at `%USERPROFILE%/.devkit/engine`, or under `DEVKIT_HOME` when that variable
-is set.
+`system` is the default. The engine is the installed ROMS runtime, resolved from
+`DEVKIT_RUNTIME_ROOT` when that variable is set, otherwise from
+`<drive>:\roms\devkit` on the same drive as the running script. A system runtime
+serves any project and stores no engine copy in the project.
+
+`portable` copies the runtime payload and `runtime.json` into
+`<project>/.devkit/engine`. A portable engine only serves its owner project or a
+subdirectory of it; running it against another project is refused.
+
+`init` records the running runtime version. `devkit update` moves a portable
+project to the system runtime version and records it. A project whose recorded
+version differs from the running engine still opens; `validate` warns, and
+compatibility is decided by schema.
 
 ### `workspace`
 
@@ -138,10 +154,13 @@ policy.
 `.devkit/reports/` when the gateway denies a command. It does not write a report
 for an approval-required command or for a command that remains approvable.
 
+The same `git.mode` governs the DevKit state changes an agent performs through
+`devkit skills add/remove` and `devkit update`. Those commands have no
+`-Approve` flag; the agent applies the mode.
+
 ### `maintainer`
 
-Records where the universal `devkit-core` source lives and where sanitized
-reports should go.
+Records where the `devkit-core` source lives and where sanitized reports go.
 
 | Field | Required | Rules |
 |---|---|---|
@@ -149,31 +168,30 @@ reports should go.
 | `reportTarget` | no | Local path or `http(s)` URL. Empty is allowed |
 | `reportRemote` | no | `http(s)` URL. Empty is allowed |
 
-`init` records the source checkout used for installation in `coreRepository`
-when the engine is not running from a vendored copy. If the value is empty, the
-`DEVKIT_CORE_REPOSITORY` environment variable is used when set. A global or
-copied engine records its install source in `.devkit-core-source`, and `init`
-uses that marker as another fallback.
+`init` sets `reportRemote` from the running runtime's `runtime.json`. Pass
+`-ReportRemote` to override it. Pass `-CoreRepository` to record a local
+`devkit-core` checkout; `init` then sets `reportTarget` to
+`<coreRepository>/reports/inbox` when that path is a Git checkout.
 
-`reportTarget` defaults to `<coreRepository>/reports/inbox` when the recorded
-core repository is a Git checkout. A local send target is resolved in this
-order: a non-URL `reportTarget`, then `<coreRepository>/reports/inbox`.
-
-`reportRemote` is the optional issue URL of the `devkit-core` repository. A
-remote send target is resolved in this order: `reportRemote`, then an `http(s)`
-`reportTarget`. It is never required.
+A local send target is resolved in this order: a non-URL `reportTarget`, then
+`<coreRepository>/reports/inbox`. A remote send target is resolved in this
+order: `reportRemote`, then an `http(s)` `reportTarget`.
 
 Reports are always created locally first; sending is a separate user decision.
-`devkit.ps1 report -ReportAction send` always offers both targets:
+`devkit report -ReportAction send` always offers both targets:
 
 - `-SendTarget local` copies the report to the local target, verifies the
   SHA-256 hash and prints the destination. A missing target directory is created
   only after approval.
-- `-SendTarget remote` writes a sanitized `.issue.md` body next to the local
-  report and prints the URL. It never posts or uploads.
+- `-SendTarget remote -Approve` posts or prepares the sanitized issue. When the
+  target is the packaged default, the runtime has a valid `reportRepo`, and `gh`
+  is installed and authenticated, DevKit runs `gh issue create` and prints the
+  issue URL. An overridden target, a missing `gh` or a failed `gh` call prepares
+  a sanitized `.issue.md` body next to the local report and prints the URL for
+  manual submission. Without `-Approve`, no network call is made.
 
-If `maintainer.coreRepository` is missing, a send fails and asks the user to set
-it and run `devkit setup`.
+If no target is configured, the project DevKit agent asks the user for the
+`devkit-core` checkout path or issue URL and saves it in the config.
 
 ### `repositories`
 
@@ -292,9 +310,14 @@ All fields are optional.
   or absolute paths. They may use placeholders.
 - `docs.target` and `datasets[].target` are paths relative to the workspace root
   or absolute paths. They may use placeholders.
+- `docs.required` defaults to `false`; `datasets[].required` defaults to `true`.
 - `access` is `read`, `deny` or `write`. `read` allows reading but denies edits.
   `deny` denies reads and edits. `write` adds no restriction.
 - Secret names must match `^[A-Za-z_][A-Za-z0-9_]*$`. Values are never stored.
+
+`devkit private collect` is the separate move-and-link flow for existing data.
+It writes `.devkit/private/manifest.json` and is not configured here. See
+`docs/PRIVATE-DATA.md`.
 
 ### `tools`
 
@@ -302,6 +325,9 @@ All fields are optional.
 |---|---|---|
 | `opencode` | `true` | Generate `.opencode/` and link it at the workspace root |
 | `openclaude` | `false` | Generate `.openclaude/` and link it at the workspace root |
+
+Both generated trees link the installed skills from `.devkit/skills/<id>/` and
+the project-authored skills from `.devkit/profile/skills/`.
 
 ### Project DevKit repository
 
@@ -319,12 +345,18 @@ All fields are optional.
 /reports/*.tmp
 /private/.staging/
 /private/*.tmp
+/skills/*/
 ```
 
-The repository tracks `config.json`, `profile/`, `private/`, local `*.md`
-reports and `.gitignore`. The parent project excludes `/.devkit` as a whole
-through `.git/info/exclude`. DevKit never adds `.devkit` content to a tracked
-`.gitignore` in the parent.
+The repository tracks `config.json`, `profile/`, `private/`,
+`skills/lock.json`, local `*.md` reports and `.gitignore`. Installed skill
+content under `skills/<id>/` is ignored and reproducible. The parent project
+excludes `/.devkit` as a whole through `.git/info/exclude`. DevKit never adds
+`.devkit` content to a tracked `.gitignore` in the parent.
+
+The repository starts without a remote. DevKit never configures one and never
+pushes; a remote added by the user is used only through the gateway and after
+approval.
 
 ## Placeholders
 
@@ -345,11 +377,11 @@ placeholders and unset environment variables are errors.
 
 `devkit validate` and `devkit setup` reject a config when:
 
-- `schemaVersion` is not `1`.
+- `schemaVersion` is not `2`.
 - `project.id` is missing or not lowercase kebab-case.
 - `project.name` is missing.
-- `engine.mode` is not `vendored` or `global`.
-- `engine.version` is missing or differs from the installed engine.
+- `engine.mode` is not `system` or `portable`.
+- `engine.version` is missing.
 - `workspace.kind` is not one of the supported values.
 - `git.mode` is not `manual`, `ask` or `auto`.
 - `git.onLimit` is not `ask-user` or `report`.
@@ -373,13 +405,16 @@ placeholders and unset environment variables are errors.
 - A dataset is missing `source` or `target`, or has an invalid `access`.
 - A secret name is not a valid environment-variable name.
 
+`validate` additionally fails when the configured engine is missing, is not a
+runtime, has an incomplete payload, or changed since the last `setup`.
+
 ## Local overrides
 
 Do not commit machine-specific values into `.devkit/config.json`. Use
-`.devkit/config.local.json` for local overrides and `${env:NAME}` placeholders
-for values that must come from the environment. DevKit excludes
-`.devkit/config.local.json` and `.devkit/state.json` from the project DevKit
-repository. The parent project excludes `/.devkit` as a whole.
+`${env:NAME}` placeholders for values that must come from the environment.
+`.devkit/config.local.json` is ignored by the project DevKit repository, but
+DevKit does not merge it into the config. Keep machine-specific overrides in
+environment variables instead.
 
-The backup root defaults to `%USERPROFILE%\.devkit\backups`. Set the
-`DEVKIT_BACKUP_ROOT` environment variable to override it.
+The parent project excludes `/.devkit` as a whole. DevKit does not read a
+user-profile configuration; every project owns its config.

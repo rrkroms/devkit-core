@@ -2,18 +2,36 @@
 
 ## `devkit` is not recognized
 
-In vendored mode, run the engine from the project:
+DevKit is installed by the ROMS package installer:
+
+```powershell
+roms install .\build\devkit-<version>.rms
+devkit version
+```
+
+The installer puts the runtime at `C:\roms\devkit` and the shim at
+`C:\roms\bin\devkit.cmd`. Open a new terminal after installing. If `C:\roms\bin`
+is not on `PATH`, call the shim directly:
+
+```powershell
+C:\roms\bin\devkit.cmd version
+```
+
+A portable project can run its own engine:
 
 ```powershell
 C:\dev\my-project\.devkit\engine\devkit.ps1 version
 ```
 
-In global mode, run the bootstrap installer with `-AddToPath`, then restart the
-terminal:
+## A core checkout refuses runtime commands
 
-```powershell
-C:\tools\devkit-core\bootstrap\Install-DevKit.ps1 -AddToPath
+```text
+This is the devkit-core authoring checkout. Runtime commands must run through C:\roms\bin\devkit.cmd or a portable engine.
 ```
+
+A core checkout is not a runtime. Build and install the package, or use an
+installed or portable runtime. Only the core build scripts work from the
+checkout.
 
 ## PowerShell blocks the script
 
@@ -45,22 +63,39 @@ Existing path 'C:\dev\my-project\AGENTS.md' is not a link. Rerun with -Force...
 Inspect the path first. If it is safe to replace, run:
 
 ```powershell
-devkit.ps1 setup -Path C:\dev\my-project -Force
+devkit setup -Path C:\dev\my-project -Force
 ```
 
-The old path is copied to `%USERPROFILE%\.devkit\backups\<timestamp>-<id>`.
-Set the `DEVKIT_BACKUP_ROOT` environment variable to use a different backup
-root. For links, the backup records the link path and target in `links.txt`.
+The old path is copied to `.devkit/backups/<timestamp>-<id>` in the project.
+For links, the backup records the link path and target in `links.txt`.
 
 ## Config expects a different engine version
 
-```text
-Config expects engine 0.2.0, but the installed engine is 0.3.0.
+`init` and `update` record the running runtime version. A project whose config
+version differs from the installed system runtime still opens; `setup` and
+`validate` warn. Install the expected runtime with `roms install`, or update a
+portable project:
+
+```powershell
+devkit update -Path C:\dev\my-project
 ```
 
-Either update `engine.version` in `.devkit/config.json` or install the expected
-engine. In vendored mode, rerun `init -Force` with the matching engine. Do not
-hand-edit the installed engine version.
+Do not hand-edit the installed runtime or `runtime.json`. A config version above
+the installed runtime asks you to install a newer DevKit.
+
+## Schema 1 config is rejected
+
+```text
+Unsupported config schema 1. DevKit has no earlier project data; run devkit init in a new directory.
+```
+
+There is no migration from schema 1. Create a new schema 2 project with `devkit
+init` and copy over the profile and private data you want to keep. A config
+newer than schema 2 asks you to install a newer runtime:
+
+```powershell
+roms install devkit:=<version>
+```
 
 ## `validate` says the config changed
 
@@ -69,7 +104,7 @@ Config, profile or engine changed since the last setup. Run devkit setup.
 ```
 
 Run `setup` to regenerate the layer and refresh the hash. This is expected after
-editing the config, the profile or the context.
+editing the config, the profile, the context or the engine.
 
 ## Files added to `.opencode` or `.openclaude` disappeared
 
@@ -77,6 +112,54 @@ Those directories are generated output. `setup` removes and rebuilds them, so
 direct edits are lost. Add agents under `.devkit/profile/agents/` and skills
 under `.devkit/profile/skills/` instead; `setup` links them into both tool
 directories.
+
+## Mandatory skill is not ready or has drift
+
+```text
+Mandatory skill 'project-docs-manager' is not ready (drift). Run devkit setup.
+```
+
+Run `devkit setup` to reinstall it from the pinned Git source. The first install
+needs network access to the source recorded in `templates/skills/catalog.json`.
+Use `devkit skills status` to see `ok`, `missing`, `drift`, `unlocked`, `update`
+or `orphaned` state.
+
+Do not edit `.devkit/skills/<id>/` by hand; it is reproducible and ignored. Keep
+local additions under `extensions/` inside the skill, which is preserved across
+reinstall, or add a project skill under `.devkit/profile/skills/`.
+
+## Skill lock is untracked
+
+`setup` installs skills after the initial DevKit commit. `skills/lock.json` is
+therefore untracked until you or the project DevKit agent commits it. Review and
+commit it through the gateway; DevKit never commits it automatically.
+
+## Portable engine refuses another project
+
+A portable engine only serves its owner project or a subdirectory of it. Run it
+against its own project, or use the system runtime for other projects. To move a
+project to the system runtime, run `init -Force` with `-EngineMode system` or
+remove `.devkit/engine` and set `engine.mode` to `system`, then run `setup`.
+
+## `devkit update` cannot find the system runtime
+
+```text
+No system DevKit runtime found at 'C:\roms\devkit'.
+```
+
+Install the runtime with `roms install devkit`, or set `DEVKIT_RUNTIME_ROOT` to
+a runtime directory that contains `runtime.json`, `devkit.ps1` and `VERSION`.
+`update` is portable-only; a system project updates with `roms install`.
+
+## `devkit update` refuses an older source
+
+A same-version source is a no-op. An older source is refused unless `-Force` is
+passed, because that is a downgrade. Confirm the intended version with the user
+before using `-Force`.
+
+If setup fails after the engine swap, `update` restores the previous engine and
+config version automatically. Project state (`config.json`, `private/`,
+`skills/`, `reports/`, `profile/`) is not overwritten by the swap.
 
 ## Repository profile is missing
 
@@ -120,7 +203,7 @@ Project DevKit repository is not valid: 'C:\dev\my-project\.devkit'. Run devkit 
 Run:
 
 ```powershell
-C:\dev\my-project\.devkit\engine\devkit.ps1 setup -Path C:\dev\my-project
+devkit setup -Path C:\dev\my-project
 ```
 
 `setup` rebuilds a missing `.devkit/.git`, restores the required `.gitignore`
@@ -134,16 +217,19 @@ This is a warning from `validate` and `doctor`, not a failure. Inspect and commi
 the changes through the gateway:
 
 ```powershell
-C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project status
-C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project add private/report.pdf
-C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project --devkit-approve commit -m "Add report"
+devkit-git --devkit-project C:\dev\my-project status
+devkit-git --devkit-project C:\dev\my-project --devkit-approve add private/report.pdf
+devkit-git --devkit-project C:\dev\my-project --devkit-approve commit -m "Add report"
 ```
+
+For a portable project, use
+`C:\dev\my-project\.devkit\engine\devkit-git.ps1`.
 
 ## Git gateway says approval is required
 
 Exit code `3` means the command is allowed but needs explicit approval. Review
 the exact command and its effect with the user, then rerun it with `-Approve`
-(`devkit.ps1 git`) or `--devkit-approve` (`devkit-git.ps1`).
+(`devkit git`) or `--devkit-approve` (`devkit-git.ps1`).
 
 In `manual` mode, every write prints the command instead of running it, even
 with approval. Change `git.mode` only with the user's agreement.
@@ -162,6 +248,12 @@ raw `git`, `-C`, `--git-dir` or a changed environment. Common reasons:
 If the operation is legitimate, create a sanitized capability report and send it
 to the `devkit-core` maintainer after the user agrees.
 
+## Exit code 5
+
+Code `5` is reserved for a missing runtime dependency. The full mapping is not
+yet applied everywhere; commands that cannot find a dependency but do not map it
+to `5` exit with `1`. Read the message rather than relying on the code.
+
 ## Reports do not contain enough detail
 
 That is intentional. Reports are sanitized before they are written: only engine
@@ -169,6 +261,22 @@ metadata, command and reason tokens, exit codes and numeric counts are kept.
 Use the local audit log `.devkit/reports/git.log` for the local decision history.
 Do not paste paths, repository names, URLs, secrets or file contents into a
 report.
+
+## Report was prepared instead of posted
+
+A remote send posts only when all of these are true:
+
+- `-Approve` was passed.
+- `maintainer.reportTarget` is empty.
+- `maintainer.reportRemote` matches the installed runtime's `runtime.json`
+  `reportRemote`.
+- The runtime has a valid `reportRepo`.
+- `gh` is installed and authenticated.
+- The report passes sanitization.
+
+Otherwise DevKit writes `<report>.issue.md` next to the local report and prints
+the issue URL for manual submission. This is success, not failure. Install and
+authenticate `gh`, or restore the packaged default target, to post directly.
 
 ## Report target is missing
 
@@ -191,6 +299,27 @@ continue. When it is `true`, they fail. Create the source directory or set
 Datasets default to `required: true`. Set `required` to `false` for a dataset
 that is not always mounted, or fix the source path.
 
+## `private collect` refuses a file
+
+`collect` refuses tracked files, files with uncommitted changes, links, `.git`
+metadata, paths under `.devkit`, sensitive names such as `.env` or `*.pem`, and
+data above the caps. Commit or untrack the file first if that is intended.
+Never bypass a secret refusal with `-Force`; move secrets to environment
+variables instead.
+
+## `private collect` is too large
+
+The default caps are 100 MiB per file and 500 MiB per operation. Prefer a
+`datasets` mount for large data. `-Force` bypasses the caps and is allowed only
+with explicit user approval.
+
+## `private prune` refuses the source
+
+`prune` removes the original link or file only after the collected copy is
+committed, clean and hash-matching, and the source is untracked and unchanged.
+Run `devkit private verify`, commit the collected copy, or use `restore` when the
+source is needed again. A private copy is never deleted by these commands.
+
 ## `validate` says a managed path is tracked
 
 A path that DevKit manages is already tracked by Git. Remove it from the index
@@ -212,27 +341,28 @@ An ignored path was committed earlier. Remove it from the DevKit index only
 after confirming it is generated or machine-local:
 
 ```powershell
-C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project --devkit-approve rm --cached generated/AGENTS.md
+devkit-git --devkit-project C:\dev\my-project --devkit-approve rm --cached generated/AGENTS.md
 ```
 
 Then run `devkit setup` and `devkit validate` again. Never remove
-`.devkit/config.json`, `.devkit/profile/**`, `.devkit/private/**` or a report
-just to make validation pass.
+`.devkit/config.json`, `.devkit/profile/**`, `.devkit/private/**`,
+`.devkit/skills/lock.json` or a report just to make validation pass.
 
 ## Broken links after moving the project
 
 Absolute link targets break when the project or engine moves. Rerun:
 
 ```powershell
-C:\dev\my-project\.devkit\engine\devkit.ps1 setup -Path C:\dev\my-project -Force
+devkit setup -Path C:\dev\my-project -Force
 ```
 
-DevKit backs up the broken link before replacing it.
+DevKit backs up the broken link before replacing it. A portable engine that moved
+with the project can run its own `setup`; a system project uses `devkit`.
 
 ## Restore a backup
 
-Backups are directories under `%USERPROFILE%\.devkit\backups`. Each contains the
-replaced file or directory, or a `links.txt` describing the replaced link.
+Backups are directories under `.devkit/backups` in the project. Each contains
+the replaced file or directory, or a `links.txt` describing the replaced link.
 Copy the backup back to its original path, then rerun `setup`.
 
 ## Doctor fails on directory links
@@ -241,3 +371,10 @@ Directory links are required for `.opencode/` and `.openclaude/`. A junction
 normally works without administrator rights. If both a symbolic link and a
 junction fail, the filesystem does not support reparse points, or a security
 policy blocks them. Move the project to a local NTFS volume and retry.
+
+## Doctor warns about the maintainer path
+
+A missing maintainer path and missing file symlinks are warnings. A default
+remote report without `gh` becomes prepare-only, and a local report send has no
+inbox. Install and authenticate `gh`, or set `maintainer.coreRepository`, and
+run `setup`.

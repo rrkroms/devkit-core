@@ -2,27 +2,48 @@
 
 ## 0.3.0
 
-- Added the private-data engine: `devkit.ps1 private` with `collect`, `verify`,
-  `prune`, `restore` and `list`.
-- `collect` refuses tracked, dirty and known secret files, copies through a
-  staging directory, verifies SHA-256 hashes, writes
-  `.devkit/private/manifest.json` and commits through the gateway. It never
-  deletes the original.
-- `prune` requires `-Approve`, re-verifies the committed copy and source hash,
-  and deletes the source only after Git records the copy. `restore` is the
-  reverse path.
-- Added `report send` with `local` and `remote` targets. A local send copies the
-  report to `maintainer.reportTarget` or `<maintainer.coreRepository>/reports/inbox`
-  and verifies the SHA-256 hash. A remote send prepares a sanitized `.issue.md`
-  body and prints the URL without posting.
-- Added `maintainer.reportRemote` for the optional `devkit-core` issue URL.
-- Added `report list` and `-ReportAction` to the `report` command.
-- The bootstrap installer records its source in `.devkit-core-source`, and
-  `init` uses that marker when `maintainer.coreRepository` is empty.
-- The `project-devkit` agent now denies every shell command except the DevKit
-  CLI and the Git gateway.
-- Added private-manifest validation to `validate`.
-- Updated documentation for private data, report sending and the shell boundary.
+- DevKit now ships as a ROMS runtime package. `src/Core/Build-Package.ps1`
+  builds `build/devkit-<version>.rms` with `runtime.json` and
+  `roms_package.json`, and verifies that the package contains exactly the
+  payload plus both manifests.
+- Added `system` and `portable` engine modes. `system` is the default and uses
+  the installed runtime at `C:\roms\devkit` or `DEVKIT_RUNTIME_ROOT`;
+  `portable` copies the payload and `runtime.json` into `.devkit/engine`. A
+  portable engine serves only its owner project or a subdirectory of it.
+- Added role detection for a core checkout and a runtime. A core checkout
+  refuses runtime commands and keeps only the core build scripts.
+- Replaced the config schema with schema 2. `engine.mode` is `system` or
+  `portable`; `engine.version` is recorded at `init` or `update`. Schema 1 is
+  rejected without migration.
+- Added `devkit update` for portable projects. It stages the system runtime in
+  `.devkit/engine.new`, activates it, runs the new engine's setup, and restores
+  the previous engine and config version if setup fails. A same-version source
+  is a no-op; an older source needs `-Force`.
+- Added `devkit skills` with `list`, `add`, `remove` and `status`. Skills
+  install from Git sources pinned to full 40-character commit SHAs, live in
+  `.devkit/skills/<id>/`, and are recorded in `skills/lock.json`. The lock hash
+  ignores user-managed extension data.
+- Reworked `devkit private collect` to move accepted data into
+  `.devkit/private`, then link the original path back. A file becomes a file
+  link; a directory becomes one entry-folder junction. The operation stages the
+  copy, verifies SHA-256 hashes, adds the local exclude, rolls back on failure
+  and enforces 100 MiB per file and 500 MiB per operation unless `-Force` is
+  given.
+- The private manifest is schema 2 and records `kind`, `linkType`, size and
+  status. `prune` and `restore` require `-Approve`; `verify` and `list` remain
+  read-only. A schema 1 manifest is read and rewritten as schema 2.
+- `report send` still writes a local report first. The default remote target is
+  the packaged `devkit-core` issue URL; with `-Approve`, a default target, a
+  valid `reportRepo` and an authenticated `gh`, it posts with
+  `gh issue create` and prints the issue URL. An overridden target, a missing
+  `gh` or a failed call prepares a sanitized `.issue.md` body instead.
+- Both DevKit agents remain primary, never subagents. `project-devkit` applies
+  `git.mode` to `devkit update` and `devkit skills`; `-Approve` stays scoped to
+  `private`, `report send remote` and the Git gateway.
+- Documented the exit-code table. `validate` uses `2` for a validation failure;
+  the full mapping for older paths is deferred.
+- Updated all documentation and examples for the runtime package, schema 2,
+  engine modes, skills, private move-and-link and default reports.
 
 ## 0.2.0
 

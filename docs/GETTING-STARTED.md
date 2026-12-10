@@ -4,64 +4,58 @@ DevKit Core is a project-local development toolkit. Each project gets its own
 `.devkit/` directory, its own config, its own Git repository and its own
 generated agent configuration. There is no central project registry.
 
+DevKit ships as a ROMS runtime package. The installed runtime is the default
+engine; a project can opt into a portable copy.
+
 ## Requirements
 
 - Windows 10 or Windows 11.
 - Windows PowerShell 5.1 or PowerShell 7+.
 - Git in `PATH`. Git is required for every project, including plain folders,
   because `.devkit/` is always its own Git repository.
+- The ROMS package installer for a system installation.
+- Network access to the pinned skill repository during the first `setup`.
 - No administrator rights are required for the default setup. DevKit uses a
   directory junction when symbolic links are unavailable.
 
-## Install the engine
+## Install the system runtime
 
-### Vendored mode (default)
-
-Clone the engine once and run it against the project:
+Install a package you built or received:
 
 ```powershell
-git clone <devkit-core-url> C:\tools\devkit-core
-C:\tools\devkit-core\devkit.ps1 init -Path C:\dev\my-project
+roms install .\build\devkit-<version>.rms
+devkit version
 ```
 
-`init` copies the engine into `C:\dev\my-project\.devkit\engine\`. The project is
-then self-contained and does not depend on the clone. If the target directory
-does not exist, `init` creates it.
+The package installs to `C:\roms\devkit` and creates the shim
+`C:\roms\bin\devkit.cmd`. The package name is `devkit`, the command is `devkit`
+and the shim priority is 100. There are no hooks, environment variables or
+post-install scripts.
 
-The installation records the `devkit-core` checkout in
-`maintainer.coreRepository` when the engine runs from a source checkout. A
-global or copied install records its source in `.devkit-core-source`, and `init`
-uses that marker as a fallback. The value can also be set by hand or with
-`DEVKIT_CORE_REPOSITORY`.
-
-### Global mode (opt-in)
+A core checkout is not a runtime. The `core` role refuses runtime commands, so
+build and extract the package or use an installed runtime. To build the package
+from a core checkout:
 
 ```powershell
-C:\tools\devkit-core\bootstrap\Install-DevKit.ps1 -AddToPath
-devkit init -Path C:\dev\my-project -EngineMode global
+pwsh -NoProfile -ExecutionPolicy Bypass -File src\Core\Build-Package.ps1
 ```
-
-The global engine lives in `%USERPROFILE%\.devkit\engine`. Set
-`engine.mode` to `global` in the project config. Do not mix modes in one
-project. Set the `DEVKIT_HOME` environment variable to move the global engine,
-backups and command shims to a different directory, for example in CI or tests.
 
 ## First setup
 
 ```powershell
-# 1. Create the project-local config, engine and DevKit Git repository
-C:\tools\devkit-core\devkit.ps1 init -Path C:\dev\my-project
+# 1. Create the project-local config and DevKit Git repository
+devkit init -Path C:\dev\my-project
 
 # 2. Edit the config and the project profile
 notepad C:\dev\my-project\.devkit\config.json
 notepad C:\dev\my-project\.devkit\profile\AGENTS.md
 notepad C:\dev\my-project\.devkit\profile\CONTEXT.md
 
-# 3. Generate the agent layer
-C:\dev\my-project\.devkit\engine\devkit.ps1 setup -Path C:\dev\my-project
+# 3. Install mandatory skills and generate the agent layer
+devkit setup -Path C:\dev\my-project
 
 # 4. Validate
-C:\dev\my-project\.devkit\engine\devkit.ps1 validate -Path C:\dev\my-project
+devkit validate -Path C:\dev\my-project
 ```
 
 After `setup`, the project root contains:
@@ -69,15 +63,17 @@ After `setup`, the project root contains:
 | Path | Meaning |
 |---|---|
 | `AGENTS.md` | Generated instructions: core rules plus `.devkit/profile/AGENTS.md` |
-| `WORKSPACE_CONTEXT.md` | Generated copy of `.devkit/profile/CONTEXT.md` |
+| `WORKSPACE_CONTEXT.md` | Generated copy of the configured project context |
 | `.opencode/` | Generated OpenCode config, agents and skills |
 | `.openclaude/` | Generated OpenClaude config, when enabled |
 | `.devkit/.git/` | Project DevKit Git repository |
 | `.devkit/.gitignore` | Ignore rules for the DevKit repository |
 | `.devkit/generated/` | Generated source files |
-| `.devkit/reports/` | Local Git audit log and capability reports |
+| `.devkit/skills/<id>/` | Installed catalog skills, ignored and reproducible |
+| `.devkit/skills/lock.json` | Pinned skill source and tree hash; review and commit it |
+| `.devkit/reports/` | Local reports and the Git audit log |
 | `.devkit/state.json` | Setup state and config hash |
-| `.devkit/engine/` | Vendored engine, in vendored mode |
+| `.devkit/engine/` | Portable engine, only in portable mode |
 
 The parent project excludes `/.devkit` through its local Git exclude file. If
 the parent is not a Git repository, DevKit still creates the `.devkit`
@@ -91,16 +87,48 @@ When `init` is run with `-PrivateData docs`, the project context is created at
 The root links are excluded through the local Git exclude file when the project
 is a Git repository. They are never committed.
 
+## Engine modes
+
+`system` is the default. The engine is the installed runtime at
+`C:\roms\devkit`, found through `devkit.cmd` on `PATH`. The project stores no
+engine copy.
+
+`portable` is opt-in. It copies the runtime payload and `runtime.json` into
+`<project>/.devkit/engine` so the project does not depend on the installed
+runtime:
+
+```powershell
+devkit init -Path C:\dev\my-project -EngineMode portable
+C:\dev\my-project\.devkit\engine\devkit.ps1 setup -Path C:\dev\my-project
+```
+
+A portable engine only serves its owner project or a subdirectory of it. A
+system runtime serves any project.
+
+Update the system runtime with `roms install devkit` or a newer package. Update
+a portable engine from the system runtime:
+
+```powershell
+devkit update -Path C:\dev\my-project
+```
+
+The update copies the system runtime into the project, runs the new engine's
+`setup` and restores the previous engine and config version if setup fails. A
+same-version source is a no-op; an older source is refused unless `-Force` is
+passed. Do not edit the installed runtime or `.devkit/engine/` by hand.
+
 ## Project DevKit repository
 
 `init` and `setup` create and repair `.devkit` as a Git repository. It is
-independent of the parent project and of every product repository.
+independent of the parent project and of every product repository. It is never
+a submodule.
 
 Tracked content:
 
 - `.devkit/config.json`
 - `.devkit/profile/`
 - `.devkit/private/`
+- `.devkit/skills/lock.json`
 - `.devkit/reports/*.md`
 - `.devkit/.gitignore`
 
@@ -109,6 +137,8 @@ Ignored content:
 - `.devkit/engine/`
 - `.devkit/generated/`
 - `.devkit/mounts/`
+- `.devkit/skills/*/`
+- `.devkit/private/.staging/`
 - `.devkit/state.json`
 - `.devkit/config.local.json`
 - `.devkit/backups/`
@@ -118,14 +148,20 @@ The default agent is `project-devkit`. It owns only the DevKit repository,
 collects private project data and creates reports. Use `project-coder` for
 product source changes.
 
+DevKit never configures a `.devkit` remote and never pushes. A remote you add is
+respected through the gateway; commits stay local until you approve a push.
+
 All DevKit Git operations go through the gateway:
 
 ```powershell
-# Vendored engine
+# System runtime
+devkit-git --devkit-project C:\dev\my-project status
+
+# Portable engine
 C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project status
 
 # Engine CLI
-C:\dev\my-project\.devkit\engine\devkit.ps1 git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
 ```
 
 The gateway reads `git.mode` from the config:
@@ -146,10 +182,13 @@ A plain folder still needs Git because `.devkit` is a Git repository:
 
 ```powershell
 New-Item -ItemType Directory C:\dev\notes
-C:\tools\devkit-core\devkit.ps1 init -Path C:\dev\notes -WorkspaceKind plain
-C:\dev\notes\.devkit\engine\devkit.ps1 setup -Path C:\dev\notes
-C:\dev\notes\.devkit\engine\devkit.ps1 validate -Path C:\dev\notes
+devkit init -Path C:\dev\notes -WorkspaceKind plain
+devkit setup -Path C:\dev\notes
+devkit validate -Path C:\dev\notes
 ```
+
+With a portable engine, replace `devkit` with
+`C:\dev\notes\.devkit\engine\devkit.ps1`.
 
 ## Multiple repositories
 
@@ -247,14 +286,39 @@ the config. Fill in the sources and targets, then run `setup`:
 - Datasets are external read-only mounts. DevKit does not copy them.
 - Secrets are environment-variable names only. DevKit never stores values.
 
-See `docs/PRIVATE-DATA.md` for details.
+To move other project data into the private store and link the original path
+back, use `devkit private collect`. A file becomes a file link; a directory
+becomes one entry-folder junction. See `docs/PRIVATE-DATA.md` for the state
+model, size caps and prune/restore rules.
+
+## Skills
+
+`setup` installs every `mandatory` skill in the engine's
+`templates/skills/catalog.json`. Each entry pins a Git source and a full
+40-character commit SHA. Installed content lives in `.devkit/skills/<id>/` and
+is ignored by the DevKit repository.
+
+```powershell
+devkit skills list   -Path C:\dev\my-project
+devkit skills add    -Path C:\dev\my-project -SkillId <id>
+devkit skills remove -Path C:\dev\my-project -SkillId <id>
+devkit skills status -Path C:\dev\my-project
+```
+
+`skills/lock.json` records the source, ref and tree hash. It is not committed
+automatically; review it and commit it through the gateway. User-managed
+extension files under a skill's `extensions/` directory survive a reinstall.
+
+`project-devkit` applies `git.mode` to `devkit skills add/remove` and
+`devkit update`, just like other DevKit state changes. Those commands take no
+`-Approve` flag.
 
 ## Reports
 
 Reports always start as local files in `.devkit/reports/`:
 
 ```powershell
-C:\dev\my-project\.devkit\engine\devkit.ps1 report -Path C:\dev\my-project `
+devkit report -Path C:\dev\my-project `
   -ReportKind capability-gap -ReportCommand git -ReportExitCode 4 `
   -ReportReasonCode option-denied -ReportCounts checks=1
 ```
@@ -263,14 +327,17 @@ A report contains only engine metadata, command tokens, exit codes, reason codes
 and numeric counts. It contains no project path, project name, repository name,
 file path, URL, credential, file content or free-form text.
 
-`maintainer.reportTarget` records the local `devkit-core` inbox. When it is
-empty, a local send uses `<maintainer.coreRepository>/reports/inbox`.
-`maintainer.reportRemote` records the optional `devkit-core` issue URL. Both
-targets are offered by `report send`, which requires `-Approve`. A local send
-copies the report and verifies the SHA-256 hash. A remote send prepares a
-sanitized issue body and prints the URL; it never posts. If no target is
-configured, the project DevKit agent asks the user for the `devkit-core` path or
-issue URL and saves the choice in the config.
+`init` copies the packaged issue URL from `runtime.json` into
+`maintainer.reportRemote`. `report send -SendTarget remote -Approve` posts the
+sanitized issue with `gh issue create` when the target is still the packaged
+default, `gh` is installed and authenticated, and the report passes
+sanitization. An overridden target, a missing `gh` or a failed `gh` call
+prepares `<report>.issue.md` and prints the URL for manual submission. Without
+`-Approve`, no network call is made.
+
+The local send target is `maintainer.reportTarget`, or
+`<maintainer.coreRepository>/reports/inbox` when no local target is set. A local
+send requires `-Approve`, copies the report and verifies the SHA-256 hash.
 
 Creating a report is always local. Sending it is a separate user decision.
 
@@ -286,5 +353,6 @@ Both tools read the same generated `AGENTS.md` and repository profiles. The
 default agent is `project-devkit`; `project-coder` handles product source
 changes. The agent definitions are engine templates; project-specific agents and
 skills can be added under `.devkit/profile/agents/` and
-`.devkit/profile/skills/`. Do not add files directly under `.opencode/` or
+`.devkit/profile/skills/`. Both generated trees link installed skills and
+project-authored skills. Do not add files directly under `.opencode/` or
 `.openclaude/`: `setup` regenerates those directories.

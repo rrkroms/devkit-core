@@ -2,7 +2,7 @@
 
 ## Goals
 
-DevKit Core is a project-local engine:
+DevKit is a project-local development toolkit packaged as a ROMS runtime:
 
 - One `.devkit/` instance per project.
 - No central registry of projects.
@@ -12,45 +12,96 @@ DevKit Core is a project-local engine:
 - The same engine supports plain folders, Git repositories, multi-repository
   workspaces and superprojects.
 
+The engine ships as an `.rms` package and installs as the `devkit` command. A
+project can use the installed system runtime or opt into a portable copy.
+
+## Roles
+
+The engine source tree has two roles. DevKit detects the role from the
+filesystem:
+
+| Role | Detected by | Allowed |
+|---|---|---|
+| Runtime | `runtime.json` beside the script | All runtime commands |
+| Core | no `runtime.json`, but `src/Core/` exists | Core-only build and maintenance scripts; refuses runtime commands except `help` |
+
+A runtime wins over a core checkout when both markers are present. A tree with
+neither marker is rejected. The target project is not a role: commands resolve
+it from `-Path`, which defaults to the current directory. A core checkout cannot
+run `init`, `setup`, `validate`, `doctor`, `git`, `private`, `skills`, `update`
+or `version`.
+
 ## Repository layout
 
 ```text
 devkit-core/
-├── devkit.ps1              # CLI entry point
-├── devkit-git.ps1          # scoped Git gateway wrapper
+├── devkit.ps1              # Runtime CLI entry point
+├── devkit.cmd              # Windows command wrapper
+├── devkit-git.ps1          # Scoped Git gateway wrapper
 ├── VERSION                 # Engine version
 ├── src/
 │   ├── DevKit.psd1         # Module manifest
 │   ├── DevKit.psm1         # Module loader
-│   ├── Lib/                # Paths, links, config, Git gateway, generation
-│   └── Commands/           # init, setup, validate, doctor
+│   ├── Lib/                # Paths, config, links, generator, Git, private, skills, update
+│   ├── Commands/           # init, setup, validate, doctor, skills, update
+│   └── Core/               # Core-only package builder and skill catalogue tooling
 ├── templates/
 │   ├── AGENTS.core.md      # Core instructions prepended to every project
 │   ├── project/            # Profile and context starters
 │   ├── opencode/           # OpenCode base config
-│   ├── openclaude/         # OpenClaude agents and routing example
-│   ├── agents/             # OpenCode agent definitions
-│   └── skills/             # Engine-level skills (empty by default)
-├── bootstrap/              # Optional global install
+│   ├── openclaude/         # OpenClaude base config and routing example
+│   ├── agents/             # Engine agent definitions
+│   └── skills/catalog.json # Pinned skill catalogue
 ├── examples/               # Example configs
 ├── docs/                   # User documentation
 └── tests/                  # Disposable integration tests
 ```
 
+A packaged runtime adds `runtime.json` and `roms_package.json` at its root and
+contains the payload only. `src/Core/` is never part of the package.
+
+## Package
+
+`src/Core/Build-Package.ps1` builds `build/devkit-<version>.rms` with the
+official ROMS builder and verifies package parity.
+
+`runtime.json` describes the runtime:
+
+| Field | Meaning |
+|---|---|
+| `schema` | Runtime manifest schema, currently `1` |
+| `name` | Package name, `devkit` |
+| `version` | Runtime version copied from `VERSION` |
+| `reportRemote` | Default issue URL, derived from the Git origin |
+| `reportRepo` | Default GitHub `owner/repository`, derived from the Git origin |
+| `files` | Payload files, excluding `runtime.json` and `roms_package.json` |
+
+`roms_package.json` describes the ROMS package: name `devkit`, command
+`devkit`, executable `devkit.cmd`, priority `100`, system dependencies `git` and
+`powershell>=5.1`, and the payload files plus both manifests.
+
+The package installs to `C:\roms\devkit` and creates the shim
+`C:\roms\bin\devkit.cmd`. It has no hooks, environment variables or
+post-install scripts.
+
 ## Engine modes
 
 | Mode | Engine location | Selected by |
 |---|---|---|
-| Vendored | `<project>/.devkit/engine/` | Default |
-| Global | `%USERPROFILE%/.devkit/engine/` (`DEVKIT_HOME` overrides) | `engine.mode = "global"` |
+| System | `<drive>:\roms\devkit`, or `DEVKIT_RUNTIME_ROOT` | Default |
+| Portable | `<project>/.devkit/engine/` | `engine.mode = "portable"` |
 
-Vendored mode copies `devkit.ps1`, `VERSION`, `src/`, `templates/` and `docs/`
-into the project. The project remains usable if the original clone moves or is
-deleted.
+A system runtime serves any project and stores no engine copy in the project. A
+portable engine serves only its owner project or a subdirectory of it; running
+it against another project is refused.
 
-Global mode is installed by `bootstrap/Install-DevKit.ps1`. It is opt-in and
-changes only when the user changes `engine.mode`. A project never switches modes
-implicitly.
+Portable mode copies the payload and `runtime.json`, not `roms_package.json`.
+`devkit update` refreshes a portable engine from the system runtime. The source
+is `DEVKIT_RUNTIME_ROOT` when set, otherwise `<drive>:\roms\devkit`. A
+same-version source is a no-op; an older source needs `-Force`. The update
+stages the new engine in `.devkit/engine.new`, activates it as
+`.devkit/engine`, runs its `setup -SkipValidate`, and restores the previous
+engine and config version when setup fails. Project state is not overwritten.
 
 ## Runtime flow
 
@@ -60,41 +111,46 @@ implicitly.
 2. Generate a project id and display name when they are omitted.
 3. Create `.devkit/`, `.devkit/profile/` and `.devkit/profile/repos/`.
 4. Copy the profile and context starters when they do not exist.
-5. Write `.devkit/config.json`, including the maintainer defaults.
-6. Copy the engine into `.devkit/engine/` in vendored mode.
+5. Write a schema 2 `.devkit/config.json`, including the maintainer defaults.
+6. Copy the runtime payload and `runtime.json` into `.devkit/engine/` in portable
+   mode.
 7. Create `.devkit` as a Git repository with `.gitignore`, local identity
    fallbacks and an optional initial commit.
 8. Add `/.devkit` to the parent repository's `.git/info/exclude` when the parent
    is a Git repository.
 
-`init` does not generate the agent layer. The user edits the config first.
+`init` does not install skills and does not generate the agent layer. The user
+edits the config first.
 
 ### `setup`
 
 1. Read and validate `.devkit/config.json`.
-2. Resolve the engine and workspace roots.
-3. Ensure `.devkit` is a valid Git repository and restore its `.gitignore`.
-4. Write `.devkit/generated/AGENTS.md` from the core template and project
+2. Resolve the engine, workspace and generated roots.
+3. Install every `mandatory` skill from the engine catalogue.
+4. Ensure `.devkit` is a valid Git repository and restore its `.gitignore`.
+5. Create the workspace root when configured.
+6. Write `.devkit/generated/AGENTS.md` from the core template and project
    profile.
-5. Write `.devkit/generated/WORKSPACE_CONTEXT.md` from the project context.
-6. Write `.devkit/generated/opencode/` and, when enabled,
+7. Write `.devkit/generated/WORKSPACE_CONTEXT.md` from the project context.
+8. Write `.devkit/generated/opencode/` and, when enabled,
    `.devkit/generated/openclaude/`.
-7. Link the generated files and directories into the workspace root.
-8. Verify configured repositories and link each repository profile as
-   `AGENTS.md`.
-9. Link private docs and datasets and add their targets to local excludes.
-10. Link each configured `link` folder at its target, validate each `manage`
+9. Link the generated files and directories into the workspace root.
+10. Verify configured repositories and link each repository profile as
+    `AGENTS.md`.
+11. Link private docs and datasets and add their targets to local excludes.
+12. Link each configured `link` folder at its target, validate each `manage`
     target, and add the target to the nearest Git exclude when requested.
-11. Write `.devkit/state.json` with the config hash.
-12. Run validation unless `-SkipValidate` is set.
+13. Write `.devkit/state.json` with the config hash.
+14. Run validation unless `-SkipValidate` is set.
 
 Generated directories are rebuilt on every `setup`. Links and regular files that
-already match are left unchanged.
+already match are left unchanged. Installed skill content is reproducible;
+`skills/lock.json` is written but not committed automatically.
 
 ### `validate`
 
 1. Read and validate the config.
-2. Check the engine version and workspace root.
+2. Check the engine role, runtime payload, version and workspace root.
 3. Check the generated files exist and contain the expected headers.
 4. Check root links point to the generated files.
 5. Check the generated OpenCode config has the expected default agent, `.env`
@@ -105,10 +161,12 @@ already match are left unchanged.
 8. Check private paths and their local excludes.
 9. Check each configured folder: a `link` target points to its source, a
    `manage` target exists, and its Git exclude is present.
-10. Recompute the config hash and compare it with `.devkit/state.json`.
+10. Check mandatory skills are installed and match their lock entries.
+11. Recompute the config hash and compare it with `.devkit/state.json`.
 
 Validation does not repair anything. It tells the user to run `setup` or
-`setup -Force`. Uncommitted DevKit changes are reported as a warning.
+`setup -Force`. Uncommitted DevKit changes are reported as a warning. A
+validation failure exits with `2`.
 
 ## Generated layer
 
@@ -124,13 +182,16 @@ Validation does not repair anything. It tells the user to run `setup` or
 │   ├── skills/             # optional project skills
 │   └── repos/<id>/AGENTS.md
 ├── private/                # tracked private project data
+├── skills/                 # installed catalog skills
+│   ├── <id>/               # ignored, reproducible
+│   └── lock.json           # tracked pin and tree hash
 ├── generated/              # ignored, disposable
 │   ├── AGENTS.md
 │   ├── WORKSPACE_CONTEXT.md
 │   ├── secrets.example.env
 │   ├── opencode/
 │   └── openclaude/
-├── engine/                 # ignored vendored engine
+├── engine/                 # ignored portable engine
 ├── mounts/                 # ignored dataset mount points
 ├── reports/                # *.md tracked; git.log ignored
 ├── state.json              # ignored
@@ -140,6 +201,10 @@ Validation does not repair anything. It tells the user to run `setup` or
 `.devkit/generated/` is disposable. Delete it and run `setup` to rebuild.
 `devkit validate` and `devkit doctor` fail when `.devkit/.git` is missing or
 invalid; `devkit setup` repairs it.
+
+Both generated tool trees link the installed `.devkit/skills/<id>/` trees and
+the project-authored `.devkit/profile/skills/` trees. The engine's
+`templates/skills/` directory holds only the catalogue, so it is not linked.
 
 ## Project DevKit Git gateway
 
@@ -163,23 +228,37 @@ passing `-Approve`. The gateway writes an audit record to
 `.devkit/reports/git.log` and, when `git.onLimit` is `report`, a sanitized
 capability report on denial.
 
-## Agents and reports
+The gateway respects a user-managed remote. DevKit never configures a remote and
+never pushes automatically.
+
+## Agents, skills and reports
 
 Engine templates provide two primary roles:
 
 - `project-devkit` is the default agent. It edits only `.devkit/**`, operates
-  the DevKit Git gateway, collects private data through the private-data engine
-  and creates reports. Its shell permissions deny everything except the DevKit
-  CLI and the Git gateway.
+  the DevKit Git gateway, installs or removes skills, updates portable engines,
+  collects private data and creates reports. Its shell permissions deny
+  everything except the DevKit CLI and the Git gateway. It is always primary,
+  never a subagent.
 - `project-coder` handles product source changes.
+
+Both DevKit agents are configured as primary agents. `project-devkit` applies
+the configured `git.mode` to `devkit update` and `devkit skills`; `-Approve`
+stays scoped to `private`, `report send remote` and the Git gateway.
+
+Skills come from Git sources pinned to full 40-character commit SHAs. Installed
+content lives in `.devkit/skills/<id>/`; `lock.json` records the source, ref and
+tree hash. The hash excludes user-managed extension data, so installing an
+extension does not register as drift.
 
 Reports are created locally in `.devkit/reports/` with `devkit.ps1 report`.
 They contain schema, kind, timestamp, engine version, command token, exit code,
-reason code and numeric counts only. `maintainer.reportTarget` and
-`maintainer.reportRemote` record the two approved send targets: a local
-`devkit-core` inbox and an optional issue URL. `report send` prepares either
-target only after `-Approve`; it never uploads.
-
+reason code and numeric counts only. The default remote target is the packaged
+`devkit-core` issue URL. With `-Approve`, a default target, a valid
+`reportRepo`, and an authenticated `gh`, DevKit posts with `gh issue create` and
+prints the issue URL. An overridden target or missing `gh` prepares a sanitized
+`.issue.md` body and prints the URL for manual submission. Creating a report is
+always local; sending is a separate user decision.
 
 ## Links and copies
 
@@ -193,6 +272,12 @@ target only after `-Approve`; it never uploads.
 The engine never follows links while removing a tree. `Remove-DevKitTree`
 removes reparse points as links, so removing `.devkit/generated/` cannot delete
 engine templates through a directory junction.
+
+`devkit private collect` moves accepted data into `.devkit/private`. A file gets
+a file link back at its original path; a directory gets one entry-folder
+junction. The operation stages the copy, verifies SHA-256 hashes, writes the
+manifest, adds the local exclude and rolls back on failure. Default caps are
+100 MiB per file and 500 MiB per operation; `-Force` bypasses them.
 
 ## Git excludes
 
@@ -216,8 +301,7 @@ Parent project root excludes:
 ```
 
 The whole `/.devkit` entry is required. The per-path entries are kept for
-backward compatibility with projects initialized before the DevKit repository
-existed.
+projects initialized before the DevKit repository existed.
 
 Repository excludes:
 
@@ -239,10 +323,15 @@ The `.devkit` repository has its own tracked `.gitignore`:
 /backups/
 /reports/git.log
 /reports/*.tmp
+/private/.staging/
+/private/*.tmp
+/skills/*/
 ```
 
 Everything else in `.devkit` is eligible to be committed, including
-`config.json`, `profile/`, `private/` and local `*.md` reports.
+`config.json`, `profile/`, `private/`, `skills/lock.json` and local `*.md`
+reports. Installed skill content under `skills/<id>/` is reproducible and
+ignored.
 
 ## State and hash
 
@@ -273,13 +362,31 @@ without running `setup`.
   without explicit approval. `manual` mode never runs writes.
 - The engine creates sanitized reports locally; it never uploads or pastes a
   report without a separate user decision.
+- The engine never auto-commits a skill lock or a command result. The user or
+  agent commits through the gateway.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success |
+| `1` | Usage, config or environment error; `doctor` found a failure |
+| `2` | Validation failure |
+| `3` | Approval required |
+| `4` | Blocked by a safety or policy rule |
+| `5` | Reserved for a missing runtime dependency |
+| other | Git passthrough for `devkit git` |
+
+`validate` always uses `2` for a validation failure. The full mapping for the
+frozen report and older Git gateway paths is deferred; commands that do not yet
+map a missing dependency to `5` report it as `1`.
 
 ## Extensibility
 
 - Add project agents in `.devkit/profile/agents/*.md`. They are linked into the
-  generated OpenCode agents directory.
+  generated OpenCode and OpenClaude agents directories.
 - Add project skills in `.devkit/profile/skills/<id>/`. They are linked into the
-  generated OpenCode skills directory.
+  generated skills directories.
 - Add repository profiles in `.devkit/profile/repos/<id>/AGENTS.md`.
 - Keep engine-level templates generic. Product-specific rules belong in the
   project profile, not in the engine.

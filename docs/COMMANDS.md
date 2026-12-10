@@ -1,21 +1,21 @@
 # Commands
 
-All commands are available from `devkit.ps1`. In vendored mode use
-`<project>\.devkit\engine\devkit.ps1`; in global mode use `devkit` after the
-bootstrap shim is on `PATH`.
+Use the installed `devkit` command for a system project. A portable project can
+use `devkit` or its own `<project>\.devkit\engine\devkit.ps1`; the portable
+engine only serves its owner project or a subdirectory of it. A core checkout
+refuses runtime commands.
 
 ```powershell
-devkit.ps1 <command> -Path <project> [options]
+devkit <command> -Path <project> [options]
 ```
 
 ## `init`
 
-Creates `.devkit/config.json`, the project profile, the project context, the
-vendored engine and the project DevKit Git repository. It does not generate the
-agent layer.
+Creates `.devkit/config.json`, the project profile, the project context and the
+project DevKit Git repository. It does not generate the agent layer.
 
 ```powershell
-devkit.ps1 init -Path C:\dev\my-project
+devkit init -Path C:\dev\my-project
 ```
 
 | Option | Default | Meaning |
@@ -23,34 +23,41 @@ devkit.ps1 init -Path C:\dev\my-project
 | `-ProjectId` | folder name, normalized | Lowercase kebab-case project id |
 | `-ProjectName` | folder name | Display name |
 | `-WorkspaceKind` | `plain` | `plain`, `multi-repo`, `superproject` or `mixed` |
-| `-EngineMode` | `vendored` | `vendored` or `global` |
+| `-EngineMode` | `system` | `system` or `portable` |
 | `-PrivateData` | `none` | Comma-separated `docs`, `datasets`, `secrets` or `none` |
 | `-NoOpenCode` | off | Do not enable OpenCode in the config |
 | `-OpenClaude` | off | Enable OpenClaude in the config |
-| `-CoreRepository` | recorded automatically | Override the `devkit-core` checkout recorded for reports |
-| `-ReportRemote` | empty | Record the `devkit-core` issue URL for remote report preparation |
-| `-Force` | off | Replace an existing config, engine and DevKit repository content |
+| `-CoreRepository` | empty | Record the `devkit-core` checkout used for local report sends |
+| `-ReportRemote` | runtime default | Override the packaged `devkit-core` issue URL |
+| `-Force` | off | Replace an existing config and portable engine |
 
-`init` refuses to overwrite an existing config or engine without `-Force`. It
-creates the project directory when it does not exist. Git is required.
+`init` refuses to overwrite an existing config or portable engine without
+`-Force`. It creates the project directory when it does not exist. Git is
+required because `.devkit` is a Git repository.
 
 `init` also:
 
+- Writes a schema 2 config with `engine.mode` set to `system` or `portable`.
+- Records the running runtime version as `engine.version`.
+- Copies the runtime payload and `runtime.json` into `.devkit/engine` only in
+  portable mode.
+- Copies the packaged `reportRemote` into `maintainer.reportRemote` unless
+  `-ReportRemote` is passed.
+- Records `maintainer.reportTarget` only when `-CoreRepository` is passed and
+  points at a Git checkout.
 - Creates `.devkit` as a Git repository with `.gitignore`.
 - Sets local `user.name` and `user.email` only when the repository has none.
 - Creates the initial commit when `git.initialCommit` is `true` (default).
-- Records `maintainer.coreRepository`, `maintainer.reportTarget` and
-  `maintainer.reportRemote`.
 - Adds `/.devkit` to the parent repository's `.git/info/exclude` when the parent
   is a Git repository.
 
 ## `setup`
 
-Reads the config and profile, generates the agent layer, creates the links and
-repairs the project DevKit repository.
+Reads the config and profile, installs mandatory skills, generates the agent
+layer, creates the links and repairs the project DevKit repository.
 
 ```powershell
-devkit.ps1 setup -Path C:\dev\my-project
+devkit setup -Path C:\dev\my-project
 ```
 
 | Option | Default | Meaning |
@@ -63,12 +70,13 @@ devkit.ps1 setup -Path C:\dev\my-project
 `setup` is idempotent. Existing links that already point to the generated
 target are left unchanged. An existing regular file or directory is replaced
 only with `-Force`, and the old path is copied to
-`%USERPROFILE%\.devkit\backups\<timestamp>-<id>` first. Set the
-`DEVKIT_BACKUP_ROOT` environment variable to use a different backup root. Links
-are recorded as a path and target in `links.txt` in the backup directory.
+`.devkit/backups/<timestamp>-<id>` first. Links are recorded as a path and
+target in `links.txt` in the backup directory.
 
-`setup` creates the DevKit repository when it is missing, restores the required
-`.gitignore` entries, and creates the initial commit when
+`setup` installs or refreshes the mandatory skills from the engine catalog.
+Each skill is cloned from its pinned Git source, so the first run needs network
+access. `setup` also creates the DevKit repository when it is missing, restores
+the required `.gitignore` entries, and creates the initial commit when
 `git.initialCommit` is `true` and the repository has no commit yet.
 
 Generated output:
@@ -89,7 +97,10 @@ Generated output:
 ```
 
 The OpenCode config selects `project-devkit` as `default_agent`. Both tool
-directories contain `project-devkit` and `project-coder`.
+directories contain the engine agents plus project agents from
+`.devkit/profile/agents/`. Both skills directories link the installed
+`.devkit/skills/<id>/` trees and project-authored skills from
+`.devkit/profile/skills/`.
 
 Workspace links:
 
@@ -110,44 +121,55 @@ local `.git/info/exclude`.
 
 ## `validate`
 
-Checks the config, engine version, generated files, links, Git excludes, folders,
-private data, the project DevKit repository and the state hash.
+Checks the config, runtime payload, generated files, links, Git excludes,
+folders, private data, skills, the project DevKit repository and the state hash.
 
 ```powershell
-devkit.ps1 validate -Path C:\dev\my-project
+devkit validate -Path C:\dev\my-project
 ```
 
 Validation fails when:
 
-- The config is invalid or the engine version differs.
-- A generated file is missing or a link points to the wrong target.
+- The config is invalid, has schema 1, or has a schema newer than 2.
+- The configured engine is missing, is not a runtime, or has an incomplete
+  payload.
+- The workspace root is missing.
+- A generated file is missing or a root link points to the wrong target.
 - A generated OpenCode config is missing the default agent, the `.env` deny or
   the private-data permission rules.
-- A managed path is tracked by Git or is not excluded locally.
+- A mandatory skill is missing, has drift, or is not in the expected state.
 - The project DevKit repository is missing, invalid or tracks an ignored path.
+- A managed path is tracked by Git or is not excluded locally.
 - A required `.devkit/.gitignore` entry is missing.
 - A configured `link` folder source or `manage` target is missing when it is
   required, or a link points to the wrong target.
-- A configured private path is missing when it is required.
+- A configured private path is missing when it is required, or its local exclude
+  is missing.
+- The private-data manifest is invalid.
 - The config, profile, context or engine changed since the last `setup`.
 
 A DevKit repository with uncommitted changes is a warning, not a validation
-failure. Exit code is `0` on success and `1` on failure.
+failure. An engine version mismatch is also a warning; compatibility is decided
+by schema. The exit code is `0` on success and `2` on failure.
 
 ## `doctor`
 
 Checks the host and, when initialized, the project:
 
 ```powershell
-devkit.ps1 doctor -Path C:\dev\my-project
+devkit doctor -Path C:\dev\my-project
 ```
 
-It reports the PowerShell version, Git, file-link support, directory-link
-support, config validity, engine version, workspace root, DevKit repository
-state and whether the recorded maintainer core repository and report target
-exist. A missing maintainer path is a warning, not a failure. Missing Git and
-missing file symlinks are warnings only when the project is not initialized; Git
-is otherwise required. Missing directory links are a failure.
+It reports the PowerShell version, Git, the engine role, the runtime root and
+payload, file-link and directory-link support, config validity, engine mode,
+engine root and version, schema hints, workspace root, DevKit repository state
+and whether the recorded maintainer path and local report target exist.
+
+A missing maintainer path, uncommitted DevKit changes and missing file symlinks
+are warnings. Missing directory links, an incomplete runtime payload, an
+invalid config, an invalid project DevKit repository and a missing workspace
+root are failures. The exit code is `0` when there are no failures and `1` when
+there is at least one failure.
 
 ## `git`
 
@@ -155,9 +177,9 @@ Runs a Git command against the project DevKit repository at `.devkit`. The
 gateway never operates on a product repository and never leaves `.devkit`.
 
 ```powershell
-devkit.ps1 git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
-devkit.ps1 git -Path C:\dev\my-project -GitArgumentsJson '["add", "private/report.pdf"]'
-devkit.ps1 git -Path C:\dev\my-project -GitArgumentsJson '["commit", "-m", "Add report"]' -Approve
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["add", "private/report.pdf"]'
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["commit", "-m", "Add report"]' -Approve
 ```
 
 | Option | Default | Meaning |
@@ -168,8 +190,8 @@ devkit.ps1 git -Path C:\dev\my-project -GitArgumentsJson '["commit", "-m", "Add 
 For direct Git-style arguments, use `devkit-git.ps1`:
 
 ```powershell
-devkit-git.ps1 --devkit-project C:\dev\my-project status
-devkit-git.ps1 --devkit-project C:\dev\my-project --devkit-approve commit -m "Add report"
+devkit-git --devkit-project C:\dev\my-project status
+devkit-git --devkit-project C:\dev\my-project --devkit-approve commit -m "Add report"
 ```
 
 `git.mode` controls the gateway:
@@ -189,8 +211,8 @@ The gateway always:
 - Rejects editor-driven, interactive, force and hook-bypass options.
 - Allows only local Git config reads with `--local`.
 - Writes an audit record to `.devkit/reports/git.log`.
-- Writes a sanitized capability report on a denial when
-  `git.onLimit` is `report`.
+- Writes a sanitized capability report on a denial when `git.onLimit` is
+  `report`.
 
 Exit code `3` means approval is required. Exit code `4` means the gateway
 denied the command. Rerun with `-Approve` or `--devkit-approve` only after the
@@ -198,18 +220,19 @@ user agrees to the exact action.
 
 ## `private`
 
-Moves project data into the DevKit repository with a copy, hash, commit and
-separate deletion. The manifest is `.devkit/private/manifest.json`.
+Moves accepted project data into `.devkit/private`, links the original path back,
+records a SHA-256 hash and commits through the gateway. The manifest is
+`.devkit/private/manifest.json`.
 
 ```powershell
-devkit.ps1 private -Path C:\dev\my-project -PrivateAction collect `
+devkit private -Path C:\dev\my-project -PrivateAction collect `
   -PrivateSource notes/research.md -Approve
-devkit.ps1 private -Path C:\dev\my-project -PrivateAction verify
-devkit.ps1 private -Path C:\dev\my-project -PrivateAction prune `
+devkit private -Path C:\dev\my-project -PrivateAction verify
+devkit private -Path C:\dev\my-project -PrivateAction prune `
   -PrivateId <id> -Approve
-devkit.ps1 private -Path C:\dev\my-project -PrivateAction restore `
+devkit private -Path C:\dev\my-project -PrivateAction restore `
   -PrivateId <id> -Approve
-devkit.ps1 private -Path C:\dev\my-project -PrivateAction list
+devkit private -Path C:\dev\my-project -PrivateAction list
 ```
 
 | Option | Default | Meaning |
@@ -219,34 +242,101 @@ devkit.ps1 private -Path C:\dev\my-project -PrivateAction list
 | `-PrivateDestination` | `collected/<name>` | Relative destination under `.devkit/private` |
 | `-PrivateId` | empty | Manifest entry id for `verify`, `prune` or `restore` |
 | `-PrivateAll` | off | Select every collected entry for `prune` |
-| `-Approve` | off | Approve the copy commit, prune or restore |
+| `-Approve` | off | Commit the collected data, prune or restore |
+| `-Force` | off | Bypass the private-store size caps |
 
 `collect` refuses tracked files, dirty files, path escapes outside the project
 or `.devkit/private`, links, `.git` metadata, `.devkit` content and known secret
 file names such as `.env`, private keys and credential stores. It copies into a
-staging directory, compares SHA-256 hashes, writes the manifest, commits through
-the gateway and leaves the original in place.
+staging directory, compares SHA-256 hashes, moves the verified copy into place,
+removes the source and links the original path back. A file gets a file link; a
+directory gets one entry-folder junction. If link creation or the local exclude
+fails, DevKit removes the partial link and restores the source. It writes the
+manifest and commits through the gateway after `-Approve`.
+
+The default caps are 100 MiB per file and 500 MiB per collect operation.
+`-Force` bypasses both; use it only with explicit user approval, and prefer a
+`datasets` mount for large data.
 
 `prune` requires `-Approve`. It re-hashes the committed copy, verifies that Git
-tracks it and it is clean, re-hashes the source, then deletes the source. It
-refuses to delete a changed, tracked or dirty source.
+tracks it and it is clean, re-hashes the source, then removes the source link.
+The committed private copy remains. It refuses to remove a changed, tracked or
+dirty source.
 
-`restore` copies a pruned entry back and refuses to overwrite an existing source.
-`verify` checks every manifest entry or one `-PrivateId`.
+`restore` requires `-Approve`. It copies a pruned entry back, verifies the hash
+and refuses to overwrite an existing source. The private store copy remains.
+
+`verify` checks every manifest entry or one `-PrivateId`. `list` prints the id,
+status, size and source for each entry.
+
+## `skills`
+
+Lists, installs, removes or checks catalogued skills.
+
+```powershell
+devkit skills list   -Path C:\dev\my-project
+devkit skills add    -Path C:\dev\my-project -SkillId <id>
+devkit skills remove -Path C:\dev\my-project -SkillId <id>
+devkit skills status -Path C:\dev\my-project
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-SkillAction` | `list` | `list`, `add`, `remove` or `status` |
+| `-SkillId` | empty | Catalog skill id for `add` or `remove` |
+| `-Force` | off | Remove a mandatory skill |
+
+Only `optional` catalog entries can be added. A `mandatory` skill installs
+during `setup` and needs `-Force` to remove it. `status` compares the lock hash
+with installed content and reports `ok`, `missing`, `drift`, `unlocked`,
+`update` or `orphaned`.
+
+Installed content lives in `.devkit/skills/<id>/` and is ignored. `lock.json`
+records the source, ref and tree hash; DevKit does not commit it automatically.
+User-managed extension state under `extensions/` is preserved across a
+reinstall.
+
+`skills` takes no `-Approve` flag. An agent applies the configured `git.mode` to
+`add` and `remove`: `manual` prints the command, `ask` asks once before running
+it, and `auto` runs routine changes without asking.
+
+## `update`
+
+Updates a portable engine from the system runtime. It is portable-only.
+
+```powershell
+devkit update -Path C:\dev\my-project
+devkit update -Path C:\dev\my-project -Force
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-Force` | off | Allow a downgrade when the source runtime is older |
+
+The source is `DEVKIT_RUNTIME_ROOT` when set, otherwise the installed runtime at
+`<drive>:\roms\devkit`. A same-version source is a no-op. An older source is
+refused unless `-Force` is passed. A newer source is staged in
+`.devkit/engine.new`, activated as `.devkit/engine`, and followed by the new
+engine's `setup -SkipValidate`. If setup fails, the previous engine and config
+version are restored.
+
+Project state (`config.json`, `private/`, `skills/`, `reports/`, `profile/`) is
+not overwritten by the engine swap. `update` takes no `-Approve` flag; an agent
+applies `git.mode` before running it.
 
 ## `report`
 
 Writes a sanitized local report for the `devkit-core` maintainer, lists local
-reports, or prepares an approved send.
+reports, or sends a report after approval.
 
 ```powershell
-devkit.ps1 report -Path C:\dev\my-project -ReportKind capability-gap `
+devkit report -Path C:\dev\my-project -ReportKind capability-gap `
   -ReportCommand git -ReportExitCode 4 -ReportReasonCode option-denied `
   -ReportCounts checks=1
-devkit.ps1 report -Path C:\dev\my-project -ReportAction list
-devkit.ps1 report -Path C:\dev\my-project -ReportAction send `
+devkit report -Path C:\dev\my-project -ReportAction list
+devkit report -Path C:\dev\my-project -ReportAction send `
   -ReportPath C:\dev\my-project\.devkit\reports\<report>.md `
-  -SendTarget local -Approve
+  -SendTarget remote -Approve
 ```
 
 | Option | Default | Meaning |
@@ -259,6 +349,7 @@ devkit.ps1 report -Path C:\dev\my-project -ReportAction send `
 | `-ReportExitCode` | `0` | Exit code to record |
 | `-ReportReasonCode` | empty | Lowercase reason token such as `config-missing` |
 | `-ReportCounts` | empty | Comma-separated numeric counts such as `checks=143,failures=2` |
+| `-Approve` | off | Confirm a local or remote send |
 
 Reports are written to `.devkit/reports/` and are tracked by the DevKit
 repository. They contain only:
@@ -272,40 +363,53 @@ Anything that does not match a lowercase token or `key=number` is replaced with
 `unsupported`. Reports never contain project paths, project or repository names,
 file paths, URLs, credentials, file contents or free-form text.
 
-Creating a report is local only. Sending it is a separate user decision and
-requires `-Approve`. Both targets are always available when configured:
+Creating a report is local only. Sending it requires `-Approve` and is a
+separate user decision, for both `local` and `remote`:
 
 - `local` copies the report to `maintainer.reportTarget`, or to
   `<maintainer.coreRepository>/reports/inbox` when no local target is set. It
   verifies the SHA-256 hash and refuses to overwrite a different report.
 - `remote` uses `maintainer.reportRemote`, or an `http(s)`
-  `maintainer.reportTarget`. It writes a sanitized `.issue.md` body next to the
-  local report and prints the URL. It never posts or uploads.
+  `maintainer.reportTarget`. When the target is still the packaged default, the
+  runtime has a valid `reportRepo`, and `gh` is installed and authenticated,
+  DevKit runs `gh issue create` and prints the issue URL. An overridden target,
+  a missing `gh` or a failed `gh` call prepares a sanitized `.issue.md` body
+  next to the local report and prints the URL for manual submission. Without
+  `-Approve`, no network call is made.
 
 If no target is configured, the project DevKit agent asks the user for the
 `devkit-core` checkout path or issue URL and saves it in the config.
 
 ## `version`
 
-Prints the engine version from `VERSION`.
+Prints the runtime version. The packaged runtime reads `runtime.json`; a
+non-packaged runtime falls back to `VERSION`. A core checkout refuses the
+command.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | A command failed; the error message is printed with `FAIL` |
-| `3` | The Git gateway requires explicit approval |
-| `4` | The Git gateway denied the command |
+| `1` | Usage, config or environment error; `doctor` found a failure |
+| `2` | Validation failure |
+| `3` | Approval required |
+| `4` | Blocked by a safety or policy rule |
+| `5` | Reserved for a missing runtime dependency |
+| other | Git passthrough for `devkit git` |
+
+`validate` always uses `2` for a validation failure. The full mapping for the
+frozen report and older Git gateway paths is deferred; commands that do not yet
+map a missing dependency to `5` report it as `1`.
 
 ## Typical workflow
 
 ```powershell
-devkit.ps1 init -Path C:\dev\my-project
+devkit init -Path C:\dev\my-project
 # edit .devkit/config.json and .devkit/profile/AGENTS.md
-devkit.ps1 setup -Path C:\dev\my-project
-devkit.ps1 validate -Path C:\dev\my-project
-devkit.ps1 git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
+devkit setup -Path C:\dev\my-project
+devkit validate -Path C:\dev\my-project
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
 ```
 
 After changing the config, profile, context or engine version, run `setup` and

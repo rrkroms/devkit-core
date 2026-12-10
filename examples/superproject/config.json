@@ -1,11 +1,11 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "project": {
     "id": "platform-superproject",
     "name": "Platform Superproject"
   },
   "engine": {
-    "mode": "vendored",
+    "mode": "system",
     "version": "0.3.0"
   },
   "workspace": {
