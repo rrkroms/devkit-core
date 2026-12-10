@@ -84,7 +84,8 @@ function Get-DevKitProjectGitRequiredIgnores {
         '/reports/git.log',
         '/reports/*.tmp',
         '/private/.staging/',
-        '/private/*.tmp'
+        '/private/*.tmp',
+        '/skills/*/'
     )
 }
 

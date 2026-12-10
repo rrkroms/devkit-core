@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "skills": [
+    {
+      "id": "project-docs-manager",
+      "source": "https://github.com/rrkroms/agent-skills.git",
+      "path": "project-docs-manager",
+      "ref": "fad790abb300da1195ab5333cc8aa90f72b3eb68",
+      "install": "mandatory"
+    }
+  ]
+}

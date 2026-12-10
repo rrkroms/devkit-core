@@ -43,9 +43,13 @@ function Invoke-DevKitSetup {
         Write-Host "  OpenClaude:$OpenClaudeEnabled"
         Write-Host "  DevKit Git:$ProjectGitRoot (mode: $($GitSettings.Mode), initialized: $ProjectGitExists)"
         Write-Host "  Generated: $(Join-Path $ProjectRoot '.devkit/generated')"
+        $SkillCatalog = Read-DevKitSkillCatalog -Path (Get-DevKitSkillCatalogPath -EngineRoot $EngineRoot)
+        $MandatorySkills = @($SkillCatalog.skills | Where-Object { $_.install -eq 'mandatory' })
+        Write-Host "  Skills:    $($MandatorySkills.Count) mandatory"
         return
     }
 
+    $SkillSummary = Install-DevKitMandatorySkills -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
     $ProjectGit = Initialize-DevKitProjectGitRepository -ProjectRoot $ProjectRoot -InitialCommit $GitSettings.InitialCommit
     Initialize-DevKitWorkspaceRoot -WorkspaceRoot $WorkspaceRoot -Config $Config
 
@@ -281,6 +285,7 @@ function Invoke-DevKitSetup {
     if ($OpenClaudeRoot) {
         Write-Host "  OpenClaude:   $OpenClaudeRoot"
     }
+    Write-Host ("  Skills:       {0} installed, {1} up to date" -f $SkillSummary.Installed, $SkillSummary.Skipped)
     if ($GeneratedSecrets) {
         Write-Host "  Secrets file: $GeneratedSecrets (names only)"
     }

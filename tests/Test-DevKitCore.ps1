@@ -138,6 +138,115 @@ $DevKitScript = Join-Path $script:RuntimeRoot 'devkit.ps1'
 $GatewayScript = Join-Path $script:RuntimeRoot 'devkit-git.ps1'
 $env:DEVKIT_RUNTIME_ROOT = $script:RuntimeRoot
 
+function Invoke-TestGit {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepositoryPath,
+        [Parameter(Mandatory = $true)][string[]]$Arguments
+    )
+
+    $Previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $Output = @(& git -C $RepositoryPath @Arguments 2>&1)
+        $ExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $Previous
+    }
+
+    $Lines = @()
+    foreach ($Item in $Output) {
+        if ($Item -is [System.Management.Automation.ErrorRecord]) {
+            $Lines += [string]$Item.Exception.Message
+        }
+        else {
+            $Lines += [string]$Item
+        }
+    }
+    return [pscustomobject]@{
+        ExitCode = $ExitCode
+        Output   = $Lines
+    }
+}
+
+$script:SkillWorkRoot = Join-Path $TestRoot 'skill-source'
+$script:SkillBareRoot = Join-Path $TestRoot 'skill-source.git'
+$script:OptionalSkillId = 'optional-skill'
+Write-DevKitTextFile -Path (Join-Path $script:SkillWorkRoot 'fixture-skill/SKILL.md') -Content @'
+---
+name: fixture-skill
+description: Test skill installed by the DevKit test suite.
+---
+
+# Fixture skill
+
+This file is installed from a local bare Git repository.
+'@
+Write-DevKitTextFile -Path (Join-Path $script:SkillWorkRoot 'fixture-skill/extensions/index.json') -Content (@'
+{
+  "schema": 1,
+  "extensions": []
+}
+'@ + [Environment]::NewLine)
+Write-DevKitTextFile -Path (Join-Path $script:SkillWorkRoot 'fixture-skill/extensions/installed.json') -Content (@'
+{
+  "schema": 1,
+  "installed": {}
+}
+'@ + [Environment]::NewLine)
+Write-DevKitTextFile -Path (Join-Path $script:SkillWorkRoot 'optional-skill/SKILL.md') -Content @'
+---
+name: optional-skill
+description: Optional test skill installed by devkit skills add.
+---
+
+# Optional fixture skill
+'@
+
+$SkillInit = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('init', '--quiet')
+if ($SkillInit.ExitCode -ne 0) {
+    throw 'Failed to initialize the skill fixture repository.'
+}
+$null = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('config', 'user.name', 'DevKit Tests')
+$null = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('config', 'user.email', 'devkit-tests@localhost')
+$SkillAdd = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('add', '-A')
+if ($SkillAdd.ExitCode -ne 0) {
+    throw 'Failed to stage the skill fixture repository.'
+}
+$SkillCommit = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('commit', '-m', 'fixture skills')
+if ($SkillCommit.ExitCode -ne 0) {
+    throw "Failed to commit the skill fixture repository: $($SkillCommit.Output -join ' ')"
+}
+$SkillHead = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('rev-parse', 'HEAD')
+$script:SkillRef = ([string]($SkillHead.Output | Select-Object -Last 1)).Trim()
+$SkillBareClone = Invoke-TestGit -RepositoryPath $TestRoot -Arguments @('clone', '--bare', $script:SkillWorkRoot, $script:SkillBareRoot)
+if ($SkillBareClone.ExitCode -ne 0) {
+    throw "Failed to create the bare skill fixture: $($SkillBareClone.Output -join ' ')"
+}
+$script:SkillCatalogPath = Join-Path $script:RuntimeRoot 'templates/skills/catalog.json'
+$SkillCatalog = [pscustomobject]@{
+    schema = 1
+    skills = @(
+        [pscustomobject]@{
+            id      = 'fixture-skill'
+            source  = $script:SkillBareRoot
+            path    = 'fixture-skill'
+            ref     = $script:SkillRef
+            install = 'mandatory'
+        },
+        [pscustomobject]@{
+            id      = $script:OptionalSkillId
+            source  = $script:SkillBareRoot
+            path    = $script:OptionalSkillId
+            ref     = $script:SkillRef
+            install = 'optional'
+        }
+    )
+}
+Write-DevKitTextFile -Path $script:SkillCatalogPath -Content (($SkillCatalog | ConvertTo-Json -Depth 10) + [Environment]::NewLine)
+$script:SkillCatalogCorePath = Join-Path $TestRoot 'skill-catalog-core.json'
+Copy-Item -LiteralPath $script:SkillCatalogPath -Destination $script:SkillCatalogCorePath -Force
+
 function Write-Check {
     param(
         [Parameter(Mandatory = $true)][bool]$Condition,
@@ -217,37 +326,6 @@ function Invoke-CoreDevKit {
     return Invoke-DevKitScript -ScriptPath $CoreDevKitScript -Arguments $Arguments
 }
 
-function Invoke-TestGit {
-    param(
-        [Parameter(Mandatory = $true)][string]$RepositoryPath,
-        [Parameter(Mandatory = $true)][string[]]$Arguments
-    )
-
-    $Previous = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        $Output = @(& git -C $RepositoryPath @Arguments 2>&1)
-        $ExitCode = $LASTEXITCODE
-    }
-    finally {
-        $ErrorActionPreference = $Previous
-    }
-
-    $Lines = @()
-    foreach ($Item in $Output) {
-        if ($Item -is [System.Management.Automation.ErrorRecord]) {
-            $Lines += [string]$Item.Exception.Message
-        }
-        else {
-            $Lines += [string]$Item
-        }
-    }
-    return [pscustomobject]@{
-        ExitCode = $ExitCode
-        Output   = $Lines
-    }
-}
-
 function Invoke-TestGateway {
     param(
         [Parameter(Mandatory = $true)][string[]]$Arguments,
@@ -313,6 +391,27 @@ function Set-TestConfig {
     $Json = $Config | ConvertTo-Json -Depth 20
     $Encoding = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($Path, ($Json + [Environment]::NewLine), $Encoding)
+}
+
+function Set-TestSkillCatalogRef {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Id,
+        [Parameter(Mandatory = $true)][string]$Ref
+    )
+
+    $Catalog = [System.IO.File]::ReadAllText($Path) | ConvertFrom-Json
+    $Found = $false
+    foreach ($Skill in @($Catalog.skills)) {
+        if ([string]$Skill.id -eq $Id) {
+            $Skill.ref = $Ref
+            $Found = $true
+        }
+    }
+    if (-not $Found) {
+        throw "Skill '$Id' not found in '$Path'."
+    }
+    Write-DevKitTextFile -Path $Path -Content (($Catalog | ConvertTo-Json -Depth 10) + [Environment]::NewLine)
 }
 
 function Get-TestExcludeText {
@@ -402,6 +501,14 @@ try {
     Write-Check -Condition ($ForbiddenEntries.Count -eq 0) -Message 'package excludes core, tests, docs and authoring files'
     Write-Check -Condition ($ZipEntries -contains 'devkit.cmd') -Message 'package contains the command wrapper'
     Write-Check -Condition (-not ($ZipEntries -contains 'README.md')) -Message 'package excludes the repository README'
+
+    $PackagedCatalogPath = Join-Path $script:RuntimeRoot 'templates/skills/catalog.json'
+    Assert-Path -Path $PackagedCatalogPath -Label 'packaged skill catalog'
+    $PackagedCatalog = Read-DevKitSkillCatalog -Path $PackagedCatalogPath
+    Write-Check -Condition ($PackagedCatalog.skills.Count -ge 1) -Message 'packaged catalog lists at least one skill'
+    Write-Check -Condition (@($PackagedCatalog.skills | Where-Object { $_.ref -notmatch '^[0-9a-f]{40}$' }).Count -eq 0) -Message 'packaged catalog pins every skill to a full commit SHA'
+    $VendoredSkillDirectories = @(Get-ChildItem -LiteralPath (Join-Path $script:RuntimeRoot 'templates/skills') -Directory -Force)
+    Write-Check -Condition ($VendoredSkillDirectories.Count -eq 0) -Message 'package contains no vendored skill directories'
 
     $CommandPath = Join-Path $script:RuntimeRoot 'devkit.cmd'
     $CommandOutput = & $env:ComSpec /d /c "`"$CommandPath`" version" 2>&1
@@ -518,6 +625,154 @@ try {
     Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('*devkit-git.ps1*')) -Message 'project-devkit allows the Git gateway'
     $ShellAskRule = [regex]::IsMatch($ProjectAgentText, '(?s)- action: shell\r?\n\s+resource: "[^"]*"\r?\n\s+effect: ask')
     Write-Check -Condition (-not $ShellAskRule) -Message 'project-devkit has no shell ask rule'
+
+    Write-Host ''
+    Write-Host 'Test: skills' -ForegroundColor Cyan
+    $PlainSkillPath = Join-Path $Plain '.devkit/skills/fixture-skill'
+    $PlainSkillFile = Join-Path $PlainSkillPath 'SKILL.md'
+    Assert-Path -Path $PlainSkillFile -Label 'mandatory skill install'
+    Assert-Path -Path (Join-Path $PlainSkillPath 'extensions/index.json') -Label 'installed skill extension index'
+    Assert-NoPath -Path (Join-Path $PlainSkillPath '.git') -Label 'installed skill Git metadata'
+
+    $SkillLockPath = Join-Path $Plain '.devkit/skills/lock.json'
+    Assert-Path -Path $SkillLockPath -Label 'skill lock'
+    $SkillLock = [System.IO.File]::ReadAllText($SkillLockPath) | ConvertFrom-Json
+    Write-Check -Condition ($SkillLock.schema -eq 1) -Message 'skill lock uses schema 1'
+    $LockEntry = @($SkillLock.skills | Where-Object { $_.id -eq 'fixture-skill' })[0]
+    Write-Check -Condition ($null -ne $LockEntry) -Message 'skill lock records the mandatory skill'
+    if ($null -ne $LockEntry) {
+        Write-Check -Condition ([string]$LockEntry.source -eq $script:SkillBareRoot) -Message 'skill lock records the pinned source'
+        Write-Check -Condition ([string]$LockEntry.path -eq 'fixture-skill') -Message 'skill lock records the catalog path'
+        Write-Check -Condition ([string]$LockEntry.ref -eq $script:SkillRef) -Message 'skill lock records the full commit SHA'
+        $ExpectedSkillHash = Get-DevKitSkillTreeHash -Path $PlainSkillPath -ExcludeExtensions
+        Write-Check -Condition ([string]$LockEntry.sha256 -eq $ExpectedSkillHash) -Message 'skill lock records the installed tree hash'
+    }
+    $PlainDevKitIgnore = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/.gitignore'))
+    Write-Check -Condition ($PlainDevKitIgnore -match '(?m)^/skills/\*/\r?$') -Message 'project DevKit .gitignore excludes installed skill directories'
+
+    $SkillList = Invoke-DevKit -Arguments @('skills', 'list', '-Path', $Plain)
+    Write-Check -Condition ($SkillList.ExitCode -eq 0) -Message "skills list succeeds: $($SkillList.Output)"
+    Write-Check -Condition ($SkillList.Output -match '(?m)^\s+mandatory\s+fixture-skill\s+ok\s*$') -Message 'skills list shows the installed mandatory skill'
+    Write-Check -Condition ($SkillList.Output -match '(?m)^\s+optional\s+optional-skill\s+missing\s*$') -Message 'skills list shows the uninstalled optional skill'
+
+    $SkillStatus = Invoke-DevKit -Arguments @('skills', 'status', '-Path', $Plain)
+    Write-Check -Condition ($SkillStatus.ExitCode -eq 0) -Message 'skills status succeeds'
+    Write-Check -Condition ($SkillStatus.Output -match 'Skills are up to date') -Message 'skills status reports a clean lock'
+
+    [System.IO.File]::AppendAllText($PlainSkillFile, [Environment]::NewLine + 'DRIFT' + [Environment]::NewLine)
+    $DriftStatus = Invoke-DevKit -Arguments @('skills', 'status', '-Path', $Plain)
+    Write-Check -Condition ($DriftStatus.Output -match '(?m)^\s+drift\s+fixture-skill') -Message 'skills status detects installed content drift'
+    $DriftSetup = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($DriftSetup.ExitCode -eq 0) -Message "setup reinstalls a drifted skill: $($DriftSetup.Output)"
+    Write-Check -Condition (-not ([System.IO.File]::ReadAllText($PlainSkillFile) -match 'DRIFT')) -Message 'setup replaces drifted skill content'
+    $FreshSkillStatus = Invoke-DevKit -Arguments @('skills', 'status', '-Path', $Plain)
+    Write-Check -Condition ($FreshSkillStatus.Output -match 'Skills are up to date') -Message 'skills status passes after the reinstall'
+
+    $OptionalAdd = Invoke-DevKit -Arguments @('skills', 'add', $script:OptionalSkillId, '-Path', $Plain)
+    Write-Check -Condition ($OptionalAdd.ExitCode -eq 0) -Message "skills add installs an optional skill: $($OptionalAdd.Output)"
+    $OptionalSkillPath = Join-Path $Plain ('.devkit/skills/' + $script:OptionalSkillId)
+    Assert-Path -Path (Join-Path $OptionalSkillPath 'SKILL.md') -Label 'optional skill install'
+    $OptionalLock = [System.IO.File]::ReadAllText($SkillLockPath) | ConvertFrom-Json
+    $OptionalEntry = @($OptionalLock.skills | Where-Object { $_.id -eq $script:OptionalSkillId })[0]
+    Write-Check -Condition ($null -ne $OptionalEntry) -Message 'skills add writes the optional lock entry'
+    if ($null -ne $OptionalEntry) {
+        $ExpectedOptionalHash = Get-DevKitSkillTreeHash -Path $OptionalSkillPath -ExcludeExtensions
+        Write-Check -Condition ([string]$OptionalEntry.sha256 -eq $ExpectedOptionalHash) -Message 'optional lock entry records the installed tree hash'
+    }
+    $OptionalList = Invoke-DevKit -Arguments @('skills', 'list', '-Path', $Plain)
+    Write-Check -Condition ($OptionalList.Output -match '(?m)^\s+optional\s+optional-skill\s+ok\s*$') -Message 'skills list shows the installed optional skill'
+
+    $OptionalRemove = Invoke-DevKit -Arguments @('skills', 'remove', $script:OptionalSkillId, '-Path', $Plain)
+    Write-Check -Condition ($OptionalRemove.ExitCode -eq 0) -Message "skills remove removes an optional skill: $($OptionalRemove.Output)"
+    Assert-NoPath -Path $OptionalSkillPath -Label 'optional skill install after removal'
+    $AfterRemoveLock = [System.IO.File]::ReadAllText($SkillLockPath) | ConvertFrom-Json
+    Write-Check -Condition (@($AfterRemoveLock.skills | Where-Object { $_.id -eq $script:OptionalSkillId }).Count -eq 0) -Message 'skills remove deletes the optional lock entry'
+
+    $MandatoryRemove = Invoke-DevKit -Arguments @('skills', 'remove', 'fixture-skill', '-Path', $Plain)
+    Write-Check -Condition ($MandatoryRemove.ExitCode -ne 0) -Message 'skills remove refuses a mandatory skill without -Force'
+    Write-Check -Condition ($MandatoryRemove.Output -match 'mandatory') -Message 'mandatory removal explains the -Force requirement'
+    Assert-Path -Path $PlainSkillFile -Label 'mandatory skill after refused removal'
+
+    $MandatoryAdd = Invoke-DevKit -Arguments @('skills', 'add', 'fixture-skill', '-Path', $Plain)
+    Write-Check -Condition ($MandatoryAdd.ExitCode -ne 0) -Message 'skills add refuses a mandatory skill'
+    Write-Check -Condition ($MandatoryAdd.Output -match 'mandatory') -Message 'mandatory add explains that setup installs it'
+
+    $MandatoryForce = Invoke-DevKit -Arguments @('skills', 'remove', 'fixture-skill', '-Path', $Plain, '-Force')
+    Write-Check -Condition ($MandatoryForce.ExitCode -eq 0) -Message "skills remove -Force removes a mandatory skill: $($MandatoryForce.Output)"
+    Assert-NoPath -Path $PlainSkillPath -Label 'mandatory skill after forced removal'
+    $MissingSkillValidate = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
+    Write-Check -Condition ($MissingSkillValidate.ExitCode -eq 2) -Message 'validate fails when a mandatory skill is missing'
+    Write-Check -Condition ($MissingSkillValidate.Output -match 'Mandatory skill') -Message 'validation explains the missing mandatory skill'
+    $RestoreSkillSetup = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($RestoreSkillSetup.ExitCode -eq 0) -Message 'setup restores a missing mandatory skill'
+    Assert-Path -Path $PlainSkillFile -Label 'mandatory skill after setup restore'
+
+    $CustomExtensionPath = Join-Path $PlainSkillPath 'extensions/custom/EXTENSION.md'
+    Write-DevKitTextFile -Path $CustomExtensionPath -Content ('# Custom extension' + [Environment]::NewLine)
+    Write-DevKitTextFile -Path (Join-Path $PlainSkillPath 'extensions/installed.json') -Content (@'
+{
+  "schema": 1,
+  "installed": {
+    "custom": {
+      "version": "1.0.0"
+    }
+  }
+}
+'@ + [Environment]::NewLine)
+
+    $SkillSourceFile = Join-Path $script:SkillWorkRoot 'fixture-skill/SKILL.md'
+    [System.IO.File]::AppendAllText($SkillSourceFile, [Environment]::NewLine + 'Version 2.' + [Environment]::NewLine)
+    $SkillAdd2 = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('add', '-A')
+    if ($SkillAdd2.ExitCode -ne 0) {
+        throw 'Failed to stage the updated skill fixture.'
+    }
+    $SkillCommit2 = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('commit', '-m', 'fixture skill version 2')
+    if ($SkillCommit2.ExitCode -ne 0) {
+        throw "Failed to commit the updated skill fixture: $($SkillCommit2.Output -join ' ')"
+    }
+    $SkillHead2 = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('rev-parse', 'HEAD')
+    $script:SkillRef2 = ([string]($SkillHead2.Output | Select-Object -Last 1)).Trim()
+    $SkillBranch = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('rev-parse', '--abbrev-ref', 'HEAD')
+    $SkillBranchName = ([string]($SkillBranch.Output | Select-Object -Last 1)).Trim()
+    $SkillPush = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('push', $script:SkillBareRoot, ("HEAD:refs/heads/" + $SkillBranchName))
+    if ($SkillPush.ExitCode -ne 0) {
+        throw "Failed to publish the updated skill fixture: $($SkillPush.Output -join ' ')"
+    }
+
+    Set-TestSkillCatalogRef -Path $script:SkillCatalogPath -Id 'fixture-skill' -Ref $script:SkillRef2
+    $UpdateStatus = Invoke-DevKit -Arguments @('skills', 'status', '-Path', $Plain)
+    Write-Check -Condition ($UpdateStatus.Output -match '(?m)^\s+update\s+fixture-skill') -Message 'skills status detects a catalog ref change'
+    $ExtensionSetup = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($ExtensionSetup.ExitCode -eq 0) -Message "setup installs a changed catalog ref: $($ExtensionSetup.Output)"
+    Assert-Content -Path $PlainSkillFile -Pattern 'Version 2\.' -Label 'catalog ref update replaces skill content'
+    Assert-Path -Path $CustomExtensionPath -Label 'preserved extension file'
+    $InstalledExtensionState = [System.IO.File]::ReadAllText((Join-Path $PlainSkillPath 'extensions/installed.json'))
+    Write-Check -Condition ($InstalledExtensionState -match 'custom') -Message 'preserved extension state file'
+    $BumpedLock = [System.IO.File]::ReadAllText($SkillLockPath) | ConvertFrom-Json
+    $BumpedEntry = @($BumpedLock.skills | Where-Object { $_.id -eq 'fixture-skill' })[0]
+    Write-Check -Condition ($null -ne $BumpedEntry) -Message 'catalog update keeps the mandatory lock entry'
+    if ($null -ne $BumpedEntry) {
+        Write-Check -Condition ([string]$BumpedEntry.ref -eq $script:SkillRef2) -Message 'catalog update records the new ref'
+        $ExpectedBumpedHash = Get-DevKitSkillTreeHash -Path $PlainSkillPath -ExcludeExtensions
+        Write-Check -Condition ([string]$BumpedEntry.sha256 -eq $ExpectedBumpedHash) -Message 'catalog update records the new installed tree hash'
+    }
+    $BumpedStatus = Invoke-DevKit -Arguments @('skills', 'status', '-Path', $Plain)
+    Write-Check -Condition ($BumpedStatus.Output -match 'Skills are up to date') -Message 'skills status ignores preserved extension state'
+
+    $CoreSkillCatalogScript = Join-Path $DevKitRoot 'src/Core/SkillCatalog.ps1'
+    $CoreCatalogCheck = Invoke-DevKitScript -ScriptPath $CoreSkillCatalogScript -Arguments @('check', '-CatalogPath', $script:SkillCatalogCorePath)
+    Write-Check -Condition ($CoreCatalogCheck.ExitCode -eq 0) -Message "core skill catalog check succeeds: $($CoreCatalogCheck.Output)"
+    Write-Check -Condition ($CoreCatalogCheck.Output -match 'fixture-skill') -Message 'core skill catalog check lists the skill'
+    $BadSkillCatalog = Join-Path $TestRoot 'bad-skill-catalog.json'
+    Write-DevKitTextFile -Path $BadSkillCatalog -Content ('{"schema":1,"skills":[{"id":"bad-skill","source":"https://example.invalid/skills.git","path":"bad-skill","ref":"abc","install":"mandatory"}]}' + [Environment]::NewLine)
+    $CoreCatalogBad = Invoke-DevKitScript -ScriptPath $CoreSkillCatalogScript -Arguments @('check', '-CatalogPath', $BadSkillCatalog)
+    Write-Check -Condition ($CoreCatalogBad.ExitCode -ne 0) -Message 'core skill catalog check rejects a short ref'
+    Write-Check -Condition ($CoreCatalogBad.Output -match '40-character') -Message 'core skill catalog check explains the ref format'
+    $CoreCatalogBump = Invoke-DevKitScript -ScriptPath $CoreSkillCatalogScript -Arguments @('bump', '-CatalogPath', $script:SkillCatalogCorePath, '-Id', 'fixture-skill', '-Ref', $script:SkillRef2)
+    Write-Check -Condition ($CoreCatalogBump.ExitCode -eq 0) -Message "core skill catalog bump succeeds: $($CoreCatalogBump.Output)"
+    $BumpedCatalog = [System.IO.File]::ReadAllText($script:SkillCatalogCorePath) | ConvertFrom-Json
+    $BumpedCatalogEntry = @($BumpedCatalog.skills | Where-Object { $_.id -eq 'fixture-skill' })[0]
+    Write-Check -Condition ($null -ne $BumpedCatalogEntry -and [string]$BumpedCatalogEntry.ref -eq $script:SkillRef2) -Message 'core skill catalog bump updates the ref'
 
     Write-Host ''
     Write-Host 'Test: core role refusal' -ForegroundColor Cyan
@@ -1163,6 +1418,9 @@ try {
     Write-Check -Condition ($PrivateEngineInit.ExitCode -eq 0) -Message "private engine init succeeds: $($PrivateEngineInit.Output)"
     $PrivateEngineSetup = Invoke-DevKit -Arguments @('setup', '-Path', $PrivateEngine)
     Write-Check -Condition ($PrivateEngineSetup.ExitCode -eq 0) -Message "private engine setup succeeds: $($PrivateEngineSetup.Output)"
+    $PrivateEngineAddLock = Invoke-TestGit -RepositoryPath (Join-Path $PrivateEngine '.devkit') -Arguments @('add', 'skills/lock.json')
+    $PrivateEngineCommitLock = Invoke-TestGit -RepositoryPath (Join-Path $PrivateEngine '.devkit') -Arguments @('commit', '-m', 'Record installed skills')
+    Write-Check -Condition ($PrivateEngineAddLock.ExitCode -eq 0 -and $PrivateEngineCommitLock.ExitCode -eq 0) -Message 'skill lock is committed by the project owner after setup'
 
     New-Item -ItemType Directory -Path (Join-Path $PrivateEngine 'notes') -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $PrivateEngine 'notes/research.md'), "research body`n")

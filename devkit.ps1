@@ -1,8 +1,15 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'private', 'report', 'version', 'help')]
+    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'private', 'skills', 'report', 'version', 'help')]
     [string]$Command = 'help',
+
+    [Parameter(Position = 1)]
+    [ValidateSet('list', 'add', 'remove', 'status')]
+    [string]$SkillAction = 'list',
+
+    [Parameter(Position = 2)]
+    [string]$SkillId,
 
     [string]$Path = (Get-Location).Path,
 
@@ -89,6 +96,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit.ps1 doctor   [-Path <project>]'
     Write-Host '  devkit.ps1 git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit.ps1 private  -Path <project> -PrivateAction <action> [options]'
+    Write-Host '  devkit.ps1 skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
     Write-Host '  devkit.ps1 report   -Path <project> [-ReportAction write|send|list] [options]'
     Write-Host '  devkit.ps1 version'
     Write-Host ''
@@ -122,6 +130,11 @@ function Show-DevKitHelp {
     Write-Host '  -PrivateId <id>            Manifest entry id'
     Write-Host '  -PrivateAll                Select every collected entry'
     Write-Host '  -Approve                   Approve the copy commit, prune or restore'
+    Write-Host ''
+    Write-Host 'Skills:'
+    Write-Host '  -SkillAction <action>      list (default) | add | remove | status'
+    Write-Host '  -SkillId <id>              Catalog skill id for add or remove'
+    Write-Host '  -Force                     Remove a mandatory skill'
     Write-Host ''
     Write-Host 'Reports:'
     Write-Host '  -ReportAction <action>     write (default) | send | list'
@@ -345,6 +358,22 @@ try {
                     }
                 }
             }
+        }
+        'skills' {
+            $SkillArguments = @{
+                Path   = $Path
+                Action = $SkillAction
+            }
+            if ($Config) {
+                $SkillArguments.ConfigPath = $Config
+            }
+            if (-not [string]::IsNullOrWhiteSpace($SkillId)) {
+                $SkillArguments.Id = $SkillId
+            }
+            if ($Force) {
+                $SkillArguments.Force = $true
+            }
+            Invoke-DevKitSkills @SkillArguments
         }
         'report' {
             $ProjectRoot = Resolve-DevKitProjectRootPath -Path $Path
