@@ -86,6 +86,12 @@ Generated output:
 ├── AGENTS.md
 ├── WORKSPACE_CONTEXT.md        (when the context file exists)
 ├── secrets.example.env         (when secrets are configured)
+├── agent-context/
+│   └── project-devkit/
+│       ├── git.md
+│       ├── private-data.md
+│       ├── reports.md
+│       └── setup.md
 ├── opencode/
 │   ├── opencode.json
 │   ├── agents/
@@ -101,6 +107,10 @@ directories contain the engine agents plus project agents from
 `.devkit/profile/agents/`. Both skills directories link the installed
 `.devkit/skills/<id>/` trees and project-authored skills from
 `.devkit/profile/skills/`.
+
+`agent-context` holds on-demand task procedures. The always-loaded agent
+definition routes to each file; it does not contain the full procedure. `setup`
+clears and rewrites the tree, and `validate` rejects a missing or stale file.
 
 Workspace links:
 
@@ -135,6 +145,8 @@ Validation fails when:
   payload.
 - The workspace root is missing.
 - A generated file is missing or a root link points to the wrong target.
+- A generated agent context file is missing, stale or has the wrong engine
+  version.
 - A generated OpenCode config is missing the default agent, the `.env` deny or
   the private-data permission rules.
 - A mandatory skill is missing, has drift, or is not in the expected state.

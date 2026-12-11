@@ -49,6 +49,54 @@ function Assert-DevKitManagedDirectory {
     Write-Host "OK  $Label -> $ExpectedPath" -ForegroundColor Green
 }
 
+function Assert-DevKitGeneratedAgentContext {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$EngineRoot,
+        [Parameter(Mandatory = $true)]$Config,
+        [Parameter(Mandatory = $true)][string]$Version
+    )
+
+    $SourceRoot = Join-Path $EngineRoot 'templates/agent-context'
+    if (-not (Test-Path -LiteralPath $SourceRoot -PathType Container)) {
+        return
+    }
+
+    $TargetRoot = Get-DevKitAgentContextRoot -ProjectRoot $ProjectRoot
+    if (-not (Test-Path -LiteralPath $TargetRoot -PathType Container)) {
+        throw "Generated agent context is missing: '$TargetRoot'. Run devkit setup."
+    }
+
+    $Project = Get-DevKitProperty -Object $Config -Name 'project'
+    $ProjectId = [string](Get-DevKitProperty -Object $Project -Name 'id' -Default 'project')
+    foreach ($AgentDirectory in @(Get-ChildItem -LiteralPath $SourceRoot -Directory | Sort-Object Name)) {
+        $TargetDirectory = Join-Path $TargetRoot $AgentDirectory.Name
+        if (-not (Test-Path -LiteralPath $TargetDirectory -PathType Container)) {
+            throw "Generated agent context directory is missing: '$TargetDirectory'. Run devkit setup."
+        }
+
+        foreach ($File in @(Get-ChildItem -LiteralPath $AgentDirectory.FullName -File | Sort-Object Name)) {
+            $TargetPath = Join-Path $TargetDirectory $File.Name
+            if (-not (Test-Path -LiteralPath $TargetPath -PathType Leaf)) {
+                throw "Generated agent context file is missing: '$TargetPath'. Run devkit setup."
+            }
+            $RelativeTemplate = 'templates/agent-context/{0}/{1}' -f $AgentDirectory.Name, $File.Name
+            $Body = [System.IO.File]::ReadAllText($File.FullName)
+            $Expected = Get-DevKitAgentContextContent `
+                -ProjectId $ProjectId `
+                -Version $Version `
+                -RelativeTemplate $RelativeTemplate `
+                -Body $Body
+            $Actual = [System.IO.File]::ReadAllText($TargetPath)
+            if ($Actual -cne $Expected) {
+                throw "Generated agent context is stale: '$TargetPath'. Run devkit setup."
+            }
+        }
+    }
+    Write-Host "OK  Generated agent context: $TargetRoot" -ForegroundColor Green
+}
+
 function Assert-DevKitIgnored {
     [CmdletBinding()]
     param(
@@ -168,6 +216,12 @@ function Invoke-DevKitValidation {
     if (Test-Path -LiteralPath $GeneratedContext -PathType Leaf) {
         Assert-DevKitManagedFile -Path (Join-Path $ProjectRoot 'WORKSPACE_CONTEXT.md') -ExpectedPath $GeneratedContext -Label 'WORKSPACE_CONTEXT.md'
     }
+
+    Assert-DevKitGeneratedAgentContext `
+        -ProjectRoot $ProjectRoot `
+        -EngineRoot $EngineRoot `
+        -Config $Config `
+        -Version $EngineVersion
 
     $Tools = Get-DevKitTools -Config $Config
     $OpenCodeEnabled = [bool](Get-DevKitProperty -Object $Tools -Name 'opencode' -Default $true)

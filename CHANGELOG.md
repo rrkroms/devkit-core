@@ -55,6 +55,13 @@
   `Git`, `Private`, `Reports`, `Folders` and `Workspace` suites. `Static`
   covers help, agent templates, documentation and examples; `All` remains the
   default and runs every suite.
+- Split always-loaded agent context from task procedures. The generated
+  `AGENTS.md` and both `project-devkit` prompts keep universal rules,
+  permissions, boundaries and a task router. Git, private-data, report and setup
+  procedures are generated under
+  `.devkit/generated/agent-context/project-devkit/` and loaded only when needed.
+  `setup` rebuilds the tree, `validate` rejects a missing or stale file, and the
+  `Static` suite enforces prompt size and router completeness.
 
 ## 0.3.0
 

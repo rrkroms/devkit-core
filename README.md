@@ -13,7 +13,8 @@ the installed runtime is the default and a project may opt into a portable copy.
 - Generates `AGENTS.md`, `.opencode/` and `.openclaude/` links from a small
   project config.
 - Generates a default `project-devkit` agent that owns only the `.devkit`
-  repository.
+  repository. Its always-loaded prompt stays lean; Git, private-data, report and
+  setup procedures are generated task context and loaded on demand.
 - Supports plain folders, independent Git repositories, mixed workspaces and
   Git superprojects with one shared `.devkit` store per project root.
 - Links external files and folders into the workspace with live links.
@@ -77,7 +78,7 @@ when `-EngineMode portable` is not requested. The parent project excludes
 | Command | Purpose |
 |---|---|
 | `devkit init` | Create `.devkit/config.json`, the profile, the engine selection and the DevKit Git repository |
-| `devkit setup` | Generate `AGENTS.md`, OpenCode/OpenClaude config and links; install mandatory skills; repair the DevKit repository |
+| `devkit setup` | Generate `AGENTS.md`, task context, OpenCode/OpenClaude config and links; install mandatory skills; repair the DevKit repository |
 | `devkit validate` | Check links, generated config, excludes, the DevKit repository and private data; exit `2` on failure |
 | `devkit doctor` | Check PowerShell, Git, link support, runtime identity and the DevKit repository |
 | `devkit git` | Run a policy-checked Git command against `.devkit` |
@@ -175,7 +176,7 @@ devkit-core/
 ├── devkit-git.ps1      # scoped Git gateway wrapper
 ├── src/                # engine module, commands, libraries
 │   └── Core/           # build and package tooling; never packaged
-├── templates/          # project scaffold, agents, tool config, skill catalog
+├── templates/          # scaffold, agents, task context, tool config, skill catalog
 ├── build/              # generated .rms packages, ignored
 ├── examples/           # example project configs
 ├── docs/               # user documentation

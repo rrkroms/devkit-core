@@ -7,7 +7,7 @@ Run only the suite that matches the change while iterating:
 
 | Suite | Covers | Typical change |
 |---|---|---|
-| `Static` | CLI help, agent templates, documentation, examples | Docs, help text, agent prompts |
+| `Static` | CLI help, agent templates and size budgets, documentation, examples | Docs, help text, agent prompts, task context |
 | `Package` | Version, package build and manifest | Build or packaging |
 | `Core` | Plain workspace, skills, roles, portable mode and update | Config, generator, runtime |
 | `Schema` | Schema matrix, payload enumeration, command rename | Config schema or payload |

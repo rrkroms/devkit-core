@@ -68,7 +68,7 @@ After `setup`, the project root contains:
 | `.openclaude/` | Generated OpenClaude config, when enabled |
 | `.devkit/.git/` | Project DevKit Git repository |
 | `.devkit/.gitignore` | Ignore rules for the DevKit repository |
-| `.devkit/generated/` | Generated source files |
+| `.devkit/generated/` | Generated instructions, task context and tool config |
 | `.devkit/skills/<id>/` | Installed catalog skills, ignored and reproducible |
 | `.devkit/skills/lock.json` | Pinned skill source and tree hash; review and commit it |
 | `.devkit/reports/` | Local reports and the Git audit log |
@@ -353,3 +353,9 @@ skills can be added under `.devkit/profile/agents/` and
 `.devkit/profile/skills/`. Both generated trees link installed skills and
 project-authored skills. Do not add files directly under `.opencode/` or
 `.openclaude/`: `setup` regenerates those directories.
+
+Always-loaded context is the generated `AGENTS.md` and the selected agent
+definition. `project-devkit` routes Git, private-data, report and setup work to
+`.devkit/generated/agent-context/project-devkit/` and reads only the file for
+the current task. The `Static` suite enforces the prompt size budget and router
+completeness; see `docs/ARCHITECTURE.md`.

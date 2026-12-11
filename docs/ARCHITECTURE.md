@@ -51,6 +51,7 @@ devkit-core/
 │   ├── opencode/           # OpenCode base config
 │   ├── openclaude/         # OpenClaude base config and routing example
 │   ├── agents/             # Engine agent definitions
+│   ├── agent-context/      # On-demand task context per engine agent
 │   └── skills/catalog.json # Pinned skill catalogue
 ├── examples/               # Example configs
 ├── docs/                   # User documentation
@@ -132,16 +133,18 @@ edits the config first.
 6. Write `.devkit/generated/AGENTS.md` from the core template and project
    profile.
 7. Write `.devkit/generated/WORKSPACE_CONTEXT.md` from the project context.
-8. Write `.devkit/generated/opencode/` and, when enabled,
+8. Clear and rewrite `.devkit/generated/agent-context/` from the engine task
+   context templates.
+9. Write `.devkit/generated/opencode/` and, when enabled,
    `.devkit/generated/openclaude/`.
-9. Link the generated files and directories into the workspace root.
-10. Verify configured repositories and link each repository profile as
+10. Link the generated files and directories into the workspace root.
+11. Verify configured repositories and link each repository profile as
     `AGENTS.md`.
-11. Link private docs and datasets and add their targets to local excludes.
-12. Link each configured `link` folder at its target, validate each `manage`
+12. Link private docs and datasets and add their targets to local excludes.
+13. Link each configured `link` folder at its target, validate each `manage`
     target, and add the target to the nearest Git exclude when requested.
-13. Write `.devkit/state.json` with the config hash.
-14. Run validation unless `-SkipValidate` is set.
+14. Write `.devkit/state.json` with the config hash.
+15. Run validation unless `-SkipValidate` is set.
 
 Generated directories are rebuilt on every `setup`. Links and regular files that
 already match are left unchanged. Installed skill content is reproducible;
@@ -189,6 +192,8 @@ validation failure exits with `2`.
 │   ├── AGENTS.md
 │   ├── WORKSPACE_CONTEXT.md
 │   ├── secrets.example.env
+│   ├── agent-context/
+│   │   └── project-devkit/
 │   ├── opencode/
 │   └── openclaude/
 ├── engine/                 # ignored portable engine
@@ -205,6 +210,13 @@ invalid; `devkit setup` repairs it.
 Both generated tool trees link the installed `.devkit/skills/<id>/` trees and
 the project-authored `.devkit/profile/skills/` trees. The engine's
 `templates/skills/` directory holds only the catalogue, so it is not linked.
+
+Always-loaded context is the generated `AGENTS.md` and the selected agent
+definition. Longer task procedures live one file per task area under
+`.devkit/generated/agent-context/<agent>/`. `project-devkit` routes to
+`git.md`, `private-data.md`, `reports.md` and `setup.md` and reads only the file
+for the current task. `setup` clears and rewrites this tree, and `validate`
+rejects a missing or stale file.
 
 ## Project DevKit Git gateway
 
@@ -245,6 +257,11 @@ Engine templates provide two primary roles:
 Both DevKit agents are configured as primary agents. `project-devkit` applies
 the configured `git.mode` to `devkit update` and `devkit skills`; `-Approve`
 stays scoped to `private`, `report send remote` and the Git gateway.
+
+`project-devkit` keeps only identity, permissions, boundaries and the task
+router in its always-loaded prompt. Git, private-data, report and setup
+procedures are generated task context and are loaded on demand. The `Static`
+suite enforces the prompt size budget and router completeness.
 
 Skills come from Git sources pinned to full 40-character commit SHAs. Installed
 content lives in `.devkit/skills/<id>/`; `lock.json` records the source, ref and
@@ -390,6 +407,8 @@ code for any other result.
 
 - Add project agents in `.devkit/profile/agents/*.md`. They are linked into the
   generated OpenCode and OpenClaude agents directories.
+- Add engine task context in `templates/agent-context/<agent>/<topic>.md`, route
+  it from the agent definition, and keep the always-loaded prompt lean.
 - Add project skills in `.devkit/profile/skills/<id>/`. They are linked into the
   generated skills directories.
 - Add repository profiles in `.devkit/profile/repos/<id>/AGENTS.md`.
