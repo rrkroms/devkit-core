@@ -9,12 +9,12 @@ roms install .\build\devkit-<version>.rms
 devkit version
 ```
 
-The installer puts the runtime at `C:\roms\devkit` and the shim at
-`C:\roms\bin\devkit.cmd`. Open a new terminal after installing. If `C:\roms\bin`
-is not on `PATH`, call the shim directly:
+The installer puts the runtime at `C:\roms\devkit` and the `devkit` shim under
+`C:\roms\bin`. Open a new terminal after installing. If `C:\roms\bin`
+is not on `PATH`, call `C:\roms\devkit\devkit.cmd` directly:
 
 ```powershell
-C:\roms\bin\devkit.cmd version
+C:\roms\devkit\devkit.cmd version
 ```
 
 A portable project can run its own engine:
@@ -26,7 +26,7 @@ C:\dev\my-project\.devkit\engine\devkit.ps1 version
 ## A core checkout refuses runtime commands
 
 ```text
-This is the devkit-core authoring checkout. Runtime commands must run through C:\roms\bin\devkit.cmd or a portable engine.
+This is the devkit-core authoring checkout. Runtime commands must run through the installed devkit command or a portable engine.
 ```
 
 A core checkout is not a runtime. Build and install the package, or use an
@@ -217,13 +217,13 @@ This is a warning from `validate` and `doctor`, not a failure. Inspect and commi
 the changes through the gateway:
 
 ```powershell
-devkit-git --devkit-project C:\dev\my-project status
-devkit-git --devkit-project C:\dev\my-project --devkit-approve add private/report.pdf
-devkit-git --devkit-project C:\dev\my-project --devkit-approve commit -m "Add report"
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["add", "private/report.pdf"]' -Approve
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["commit", "-m", "Add report"]' -Approve
 ```
 
 For a portable project, use
-`C:\dev\my-project\.devkit\engine\devkit-git.ps1`.
+`C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project`.
 
 ## Git gateway says approval is required
 
@@ -236,8 +236,10 @@ with approval. Change `git.mode` only with the user's agreement.
 
 ## Git gateway denied the command
 
-Exit code `4` means the gateway will not run the command. Do not bypass it with
-raw `git`, `-C`, `--git-dir` or a changed environment. Common reasons:
+Exit code `4` means the gateway will not run the command. Outside the gateway,
+the same code covers private-data rules, tracked-path guards and `-Force`
+replacement refusals. Do not bypass a refusal with
+raw `git`, `-C`, `--git-dir` or a changed environment. Common gateway reasons:
 
 - `-C` or a global Git option points outside `.devkit`.
 - `config --global`, `--system` or `--file` is used.
@@ -350,7 +352,7 @@ An ignored path was committed earlier. Remove it from the DevKit index only
 after confirming it is generated or machine-local:
 
 ```powershell
-devkit-git --devkit-project C:\dev\my-project --devkit-approve rm --cached generated/AGENTS.md
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["rm", "--cached", "generated/AGENTS.md"]' -Approve
 ```
 
 Then run `devkit setup` and `devkit validate` again. Never remove

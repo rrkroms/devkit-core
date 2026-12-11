@@ -80,8 +80,8 @@ official ROMS builder and verifies package parity.
 `devkit`, executable `devkit.cmd`, priority `100`, system dependencies `git` and
 `powershell>=5.1`, and the payload files plus both manifests.
 
-The package installs to `C:\roms\devkit` and creates the shim
-`C:\roms\bin\devkit.cmd`. It has no hooks, environment variables or
+The package installs to `C:\roms\devkit` and creates the `devkit` shim under
+`C:\roms\bin`. It has no hooks, environment variables or
 post-install scripts.
 
 ## Engine modes
@@ -209,7 +209,7 @@ the project-authored `.devkit/profile/skills/` trees. The engine's
 ## Project DevKit Git gateway
 
 The project DevKit repository is owned by the `project-devkit` agent and
-operated only through `devkit-git.ps1` or `devkit.ps1 git`. The gateway pins
+operated only through the Git gateway (`devkit git` or `devkit-git.ps1`). The gateway pins
 `-C` to `<project>/.devkit`, clears inherited `GIT_*` overrides and disables
 hooks, external diff, textconv, pager, GPG signing and fsmonitor.
 
@@ -251,7 +251,7 @@ content lives in `.devkit/skills/<id>/`; `lock.json` records the source, ref and
 tree hash. The hash excludes user-managed extension data, so installing an
 extension does not register as drift.
 
-Reports are created locally in `.devkit/reports/` with `devkit.ps1 report`.
+Reports are created locally in `.devkit/reports/` with `devkit report`.
 They contain schema, kind, timestamp, engine version, command token, exit code,
 reason code and numeric counts only. The default remote target is the packaged
 `devkit-core` issue URL. With `-Approve`, a default target, a valid

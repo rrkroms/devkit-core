@@ -42,8 +42,8 @@ roms install .\build\devkit-<version>.rms
 devkit version
 ```
 
-The package installs to `C:\roms\devkit` and installs the shim
-`C:\roms\bin\devkit.cmd`. The package name is `devkit` and the shim priority is
+The package installs to `C:\roms\devkit` and creates the `devkit` shim under
+`C:\roms\bin`. The package name is `devkit` and the shim priority is
 100. There are no hooks, environment variables or post-install scripts.
 
 A core checkout is not a runtime. Runtime commands are refused from the
@@ -90,8 +90,8 @@ when `-EngineMode portable` is not requested. The parent project excludes
 ## Engine modes
 
 `system` is the default. The engine is the installed runtime at
-`C:\roms\devkit`, found through `devkit.cmd` on `PATH`. The project stores no
-engine copy and updates with `roms install devkit`.
+`C:\roms\devkit`, found through the `devkit` command on `PATH`. The project
+stores no engine copy and updates with `roms install devkit`.
 
 `portable` is opt-in. `init -EngineMode portable` copies the runtime payload and
 `runtime.json` into `<project>/.devkit/engine`. The project then runs its own
@@ -138,13 +138,10 @@ All Git operations go through the gateway:
 
 ```powershell
 # System runtime
-devkit-git --devkit-project C:\dev\my-project status
+devkit git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
 
 # Portable engine
 C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project status
-
-# Engine CLI
-devkit git -Path C:\dev\my-project -GitArgumentsJson '["status"]'
 ```
 
 `git.mode` controls what runs automatically:

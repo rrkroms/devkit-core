@@ -846,7 +846,7 @@ description: Project-authored skill fixture.
     $CoreDoctor = Invoke-CoreDevKit -Arguments @('doctor', '-Path', $TestRoot)
     Write-Check -Condition ($CoreDoctor.ExitCode -eq 1) -Message 'core refuses runtime commands'
     Write-Check -Condition ($CoreDoctor.Output -match 'devkit-core authoring checkout') -Message 'core refusal names the authoring checkout'
-    Write-Check -Condition ($CoreDoctor.Output -match [regex]::Escape('C:\roms\bin\devkit.cmd')) -Message 'core refusal names the installed command'
+    Write-Check -Condition ($CoreDoctor.Output -match 'installed devkit command') -Message 'core refusal names the installed command'
     $CoreVersion = Invoke-CoreDevKit -Arguments @('version')
     Write-Check -Condition ($CoreVersion.ExitCode -eq 1) -Message 'core refuses the version command'
     $CoreGatewayOutput = & $PowerShellExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $DevKitRoot 'devkit-git.ps1') --devkit-project $TestRoot status 2>&1
@@ -2683,6 +2683,24 @@ description: Project-authored skill fixture.
     Write-Check -Condition ($DocText.Contains('skills/lock.json')) -Message 'docs document the skill lock'
     Write-Check -Condition ($DocText.Contains('entry-folder')) -Message 'docs describe the private entry-folder link'
     Write-Check -Condition ($DocText.Contains('Exit codes')) -Message 'docs contain the exit-code table'
+
+    $AgentTemplatePaths = @(
+        (Join-Path $DevKitRoot 'templates/AGENTS.core.md'),
+        (Join-Path $DevKitRoot 'templates/agents/project-devkit.md'),
+        (Join-Path $DevKitRoot 'templates/openclaude/agents/project-devkit.md')
+    )
+    foreach ($AgentTemplatePath in $AgentTemplatePaths) {
+        Assert-Path -Path $AgentTemplatePath -Label "agent template $([System.IO.Path]::GetFileName($AgentTemplatePath))"
+    }
+    $AgentText = (@($AgentTemplatePaths | ForEach-Object { [System.IO.File]::ReadAllText($_) }) -join "`n")
+    Write-Check -Condition ($AgentText.Contains('devkit git -Path')) -Message 'agent templates use the devkit git command'
+    Write-Check -Condition ($AgentText.Contains('DEVKIT_RUNTIME_ROOT')) -Message 'agent templates explain the runtime fallback'
+    Write-Check -Condition ($AgentText.Contains('roms install devkit')) -Message 'agent templates document the system update'
+    Write-Check -Condition (-not ($AgentText -match 'devkit-git` from `PATH`|devkit-git from PATH')) -Message 'agent templates do not claim devkit-git is on PATH'
+    Write-Check -Condition (-not ($AgentText -match '(?m)^\s*devkit-git\s+--devkit-project')) -Message 'agent templates do not call a bare devkit-git command'
+    Write-Check -Condition (-not ($AgentText -match '(?m)^\s*devkit\.ps1\s+(private|report|setup|validate|doctor|update|skills|version|git)')) -Message 'agent templates do not call a bare devkit.ps1 command'
+    Write-Check -Condition (-not ($DocText -match '(?m)^\s*devkit-git\s+--devkit-project')) -Message 'docs do not call a bare devkit-git command'
+    Write-Check -Condition (-not ($DocText -match '(?m)^\s*devkit\.ps1\s+(private|report|setup|validate|doctor|update|skills|version|git)')) -Message 'docs do not call a bare devkit.ps1 command'
 
     $DocIndex = [System.IO.File]::ReadAllText((Join-Path $DocRoot 'README.md'))
     foreach ($DocName in @('GETTING-STARTED.md', 'COMMANDS.md', 'CONFIGURATION.md', 'ARCHITECTURE.md', 'PRIVATE-DATA.md', 'TROUBLESHOOTING.md')) {

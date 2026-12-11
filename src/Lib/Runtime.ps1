@@ -65,7 +65,7 @@ function Assert-DevKitRuntimeCommand {
 
     $Role = Get-DevKitRole
     if ($Role -eq 'core') {
-        throw 'This is the devkit-core authoring checkout. Runtime commands must run through C:\roms\bin\devkit.cmd or a portable engine.'
+        throw 'This is the devkit-core authoring checkout. Runtime commands must run through the installed devkit command or a portable engine.'
     }
     if ($Role -ne 'runtime') {
         throw "This directory is not a DevKit runtime: '$script:DevKitSourceRoot'."

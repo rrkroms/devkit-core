@@ -39,7 +39,10 @@
   `gh` or a failed call prepares a sanitized `.issue.md` body instead.
 - Both DevKit agents remain primary, never subagents. `project-devkit` applies
   `git.mode` to `devkit update` and `devkit skills`; `-Approve` stays scoped to
-  `private`, `report send remote` and the Git gateway.
+  `private`, `report send remote` and the Git gateway. Its templates use the
+  installed `devkit` command for a system project, the portable
+  `.devkit/engine/devkit.ps1` otherwise, and the gateway forms `devkit git` or
+  `.devkit/engine/devkit-git.ps1`.
 - Mapped the exit-code table across commands. `validate` uses `2` for a
   validation failure; commands that require Git exit `5` when Git is missing; a
   missing approval (`report send` and private `prune`/`restore`) exits `3`;

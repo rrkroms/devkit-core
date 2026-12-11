@@ -53,6 +53,12 @@ permissions:
   - action: shell
     resource: "devkit.cmd *"
     effect: allow
+  - action: shell
+    resource: "*devkit.bat*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.cmd*"
+    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
@@ -93,18 +99,26 @@ The harness denies every shell command except the DevKit CLI and the Git
 gateway. If a command is denied, ask the user; never bypass the harness with an
 alias, full path, interpreter, `cmd /c`, `powershell -Command` or another tool.
 
+## Engine entry point
+
+Use `devkit` for a system project. For a portable project, use
+`<project>\.devkit\engine\devkit.ps1`. If `devkit` is not on `PATH`, use
+`$env:DEVKIT_RUNTIME_ROOT\devkit.ps1` when that variable is set, otherwise
+`<drive>:\roms\devkit\devkit.ps1`. Run the engine with `help` to list the
+commands; when `devkit` is missing, run the same arguments with the resolved
+`devkit.ps1`. Never edit the installed runtime or `.devkit/engine/`.
+
 ## Project DevKit Git
 
 `.devkit/` is its own Git repository and is excluded from the parent project. It
 is not a submodule. All of its Git operations go through the DevKit gateway:
 
-- System runtime: `devkit-git` from `PATH`
-- Portable engine: `.devkit/engine/devkit-git.ps1`
+- System runtime: `devkit git -Path <project> -GitArgumentsJson '<json>'`
+- Portable engine: `<project>\.devkit\engine\devkit-git.ps1 --devkit-project <project> <arguments>`
 
-Use the engine's `devkit-git.ps1` (or `devkit-git` from `PATH`) with
-`--devkit-project <project> <git arguments>` for every operation. Never run raw
-`git` against `.devkit`, never use `-C` or `--git-dir` to leave it, and never
-operate on a product repository.
+Use the gateway for every operation. Never run raw `git` against `.devkit`,
+never use `-C` or `--git-dir` to leave it, and never operate on a product
+repository.
 
 The configured `git.mode` controls the gateway:
 
@@ -116,10 +130,12 @@ The configured `git.mode` controls the gateway:
   and submodule operations still need approval.
 
 Approval is one action at a time. Rerun the exact command with `-Approve`
-(`devkit.ps1 git`) or `--devkit-approve` (`devkit-git.ps1`) only after the user
-agrees. Exit code `3` means approval is required and exit code `4` means the
-gateway denied the request. Never bypass a denial, never use `-Force` or
-`--force`, and never change the Git mode to avoid a prompt.
+(`devkit git ...`) or `--devkit-approve` (`devkit-git.ps1`) only after the user
+agrees. Exit code `3` means approval is required and exit code `4` means DevKit
+refused a safety or policy rule. The same codes apply to the gateway, `report
+send`, private `prune`/`restore` and other guarded commands. Never bypass a
+denial, never use `-Force` or `--force`, and never change the Git mode to avoid
+a prompt.
 
 Always ask before pushing, pulling, fetching, changing remotes, resetting,
 cleaning, restoring, rebasing, merging, cherry-picking, reverting, deleting a
@@ -127,11 +143,12 @@ branch or tag, amending a commit, running any `--force`, touching a submodule or
 changing credentials. The gateway enforces these rules; your job is to ask the
 user first and explain the effect.
 
-After an approved write, run `devkit-git.ps1 --devkit-project <project> status`
-and summarize the result. Keep the repository clean by committing completed
-work with a clear message. Never commit `engine/`, `generated/`, `mounts/`,
-`state.json`, `config.local.json`, `backups/` or `reports/git.log`; the
-repository `.gitignore` already excludes them. Installed skill content under
+After an approved write, run the status form
+(`devkit git -Path <project> -GitArgumentsJson '["status"]'`, or the portable
+gateway with `status`) and summarize the result. Keep the repository clean by
+committing completed work with a clear message. Never commit `engine/`,
+`generated/`, `mounts/`, `state.json`, `config.local.json`, `backups/` or
+`reports/git.log`; the repository `.gitignore` already excludes them. Installed skill content under
 `skills/*/` is ignored; `skills/lock.json` is kept for the user to review and
 commit.
 
@@ -143,8 +160,8 @@ keeps its own engine at `.devkit/engine/`; never edit files inside it.
 - Update a portable engine only with `devkit update -Path <project>`. It copies
   the system runtime, runs setup and rolls back on failure. It refuses an older
   source unless the user approves `-Force`.
-- A system project updates with `roms install devkit`; never edit the installed
-  runtime.
+- A system project updates when the user runs `roms install devkit`; never edit
+  the installed runtime and never run `roms` yourself.
 - `devkit update` and `devkit skills add/remove` follow `git.mode`: print the
   command in `manual`, run it only after the user agrees in `ask`, and run
   routine changes in `auto`. They take no `-Approve` flag.
@@ -167,13 +184,14 @@ fails.
 2. Run:
 
    ```powershell
-   devkit.ps1 private -Path <project> -PrivateAction collect `
+   devkit private -Path <project> -PrivateAction collect `
      -PrivateSource <path> [-PrivateDestination <path>] -Approve
    ```
 
-   The command moves, hashes, links, records the manifest and commits. Without
-   `-Approve` the move, link and manifest are written but the commit waits;
-   review it and rerun with `-Approve`.
+   For a portable project, use `<project>\.devkit\engine\devkit.ps1` instead of
+   `devkit`. The command moves, hashes, links, records the manifest and commits.
+   Without `-Approve` the move, link and manifest are written but the commit
+   waits; review it and rerun with `-Approve`.
 3. Show the manifest entry id, source, destination and hash.
 4. `private prune` is a separate user decision. Run it with `-PrivateId <id>` or
    `-PrivateAll` and `-Approve` only after the copy is committed and the user
@@ -194,10 +212,13 @@ Reports always start as local files in `.devkit/reports/`. Create them with the
 engine:
 
 ```powershell
-devkit.ps1 report -Path <project> -ReportKind capability-gap `
+devkit report -Path <project> -ReportKind capability-gap `
   -ReportCommand git -ReportExitCode 4 `
   -ReportReasonCode <gateway-code> -ReportCounts checks=1
 ```
+
+For a portable project, use `<project>\.devkit\engine\devkit.ps1` instead of
+`devkit`.
 
 A report contains only engine metadata, command tokens, exit codes, reason codes
 and numeric counts. Never add paths, project names, repository names, URLs,

@@ -763,7 +763,7 @@ versions, smallest-layer fix.
 
 | Current text | This change |
 |---|---|
-| "vendored engine" / "global engine" | system `devkit` and `devkit-git` from PATH; portable `.devkit/engine` |
+| "vendored engine" / "global engine" | system `devkit` command, gateway `devkit git`; portable `.devkit/engine` with `devkit.ps1` and `devkit-git.ps1` |
 | collect "copies; never deletes the original" | collect moves to `.devkit/private` and links back; a file gets a file link, a directory gets one entry-folder junction; rollback restores the source |
 | prune "deletes the source" | prune removes the link and keeps the private copy |
 | "never use `-Force`" | `-Force` only for the G2 size cap, with explicit user approval |

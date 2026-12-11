@@ -187,11 +187,12 @@ devkit git -Path C:\dev\my-project -GitArgumentsJson '["commit", "-m", "Add repo
 | `-GitArgumentsJson` | `["status"]` | JSON array of Git arguments |
 | `-Approve` | off | Approve one scoped write for this invocation |
 
-For direct Git-style arguments, use `devkit-git.ps1`:
+For direct Git-style arguments, use the system gateway shown above or the
+portable engine's `devkit-git.ps1`:
 
 ```powershell
-devkit-git --devkit-project C:\dev\my-project status
-devkit-git --devkit-project C:\dev\my-project --devkit-approve commit -m "Add report"
+C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project status
+C:\dev\my-project\.devkit\engine\devkit-git.ps1 --devkit-project C:\dev\my-project --devkit-approve commit -m "Add report"
 ```
 
 `git.mode` controls the gateway:
