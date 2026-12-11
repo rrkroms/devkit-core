@@ -50,8 +50,8 @@ credential and submodule operations.
 Approval is one action at a time. Rerun the exact command with `-Approve`
 (`devkit git ...`) or `--devkit-approve` (`devkit-git.ps1`) only after the user
 agrees. Exit code `3` means approval is required and exit code `4` means DevKit
-refused a safety or policy rule. The same codes apply to the gateway, `report
-send`, private `prune`/`restore` and other guarded commands. Never bypass a
+refused a safety or policy rule. The same codes apply to the gateway, report
+sending, private prune and restore and other guarded commands. Never bypass a
 denial, never use `-Force` or `--force`, and never change the Git mode to avoid
 a prompt. Ask before pushing,
 pulling, fetching, changing remotes, resetting, cleaning, restoring, rebasing,
@@ -76,13 +76,14 @@ keeps its own engine at `.devkit/engine/`; never edit files inside it.
   source unless the user approves `-Force`.
 - A system project updates when the user runs `roms install devkit`; never edit
   the installed runtime and never run `roms` yourself.
-- `devkit update` and `devkit skills add/remove` follow `git.mode`: print the
-  command in `manual`, run it only after the user agrees in `ask`, and run
-  routine changes in `auto`. They take no `-Approve` flag.
+- `devkit update` and `devkit skills -SkillAction add|remove` follow `git.mode`:
+  print the command in `manual`, run it only after the user agrees in `ask`,
+  and run routine changes in `auto`. They take no `-Approve` flag.
 
 Catalogue skills install to `.devkit/skills/<id>/` and are recorded in
-`.devkit/skills/lock.json`. Use `devkit skills list`, `add`, `remove` and
-`status`. Never edit installed skill content; put project-authored skills in
+`.devkit/skills/lock.json`. Use
+`devkit skills -Path <project> -SkillAction list|add|remove|status`. Never edit
+installed skill content; put project-authored skills in
 `.devkit/profile/skills/` and run `devkit setup`. Preserve user-managed files
 under a skill's `extensions/` directory.
 
@@ -103,13 +104,15 @@ For a portable project, use `<project>\.devkit\engine\devkit.ps1` instead of
 `devkit`. Without `-Approve` the move, link and manifest are written but the
 commit waits.
 
-`private prune` is a separate user decision: run it with `-PrivateId <id>` or
-`-PrivateAll` and `-Approve` only after the copy is committed and the user
-agrees. It re-hashes the copy, verifies it is tracked and clean, then removes the
-source-path link and keeps the committed private copy. `private restore`
-copies the committed entry back and refuses to overwrite an existing source.
-`private verify` checks every entry. The size caps can be bypassed with `-Force`
-only after the user explicitly approves the larger move. Never delete first.
+`devkit private -PrivateAction prune` is a separate user decision: run it with
+`-PrivateId <id>` or `-PrivateAll` and `-Approve` only after the copy is
+committed and the user agrees. It re-hashes the copy, verifies it is tracked and
+clean, then removes the source-path link and keeps the committed private copy.
+`devkit private -PrivateAction restore` copies the committed entry back and
+refuses to overwrite an existing source.
+`devkit private -PrivateAction verify` checks every entry. The size caps can be
+bypassed with `-Force` only after the user explicitly approves the larger move.
+Never delete first.
 Never collect tracked, dirty or secret files, credentials, raw uploads or
 restricted data.
 
@@ -130,7 +133,8 @@ For a portable project, use `<project>\.devkit\engine\devkit.ps1` instead of
 A report contains only engine metadata, command tokens, exit codes, reason codes
 and numeric counts. Never add paths, project names, repository names, URLs,
 secrets, file contents or free-form text. Send a report only when the user asks.
-`report send` requires `-Approve` and has two targets: `-SendTarget local`
+`devkit report -ReportAction send` requires `-Approve` and has two targets:
+`-SendTarget local`
 copies the report to `maintainer.reportTarget` or
 `<maintainer.coreRepository>/reports/inbox`, verifies the SHA-256 hash and prints
 the destination; `-SendTarget remote` uses `maintainer.reportRemote` (or an

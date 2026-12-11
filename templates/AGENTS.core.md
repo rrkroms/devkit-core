@@ -54,7 +54,7 @@ Do not run `git submodule update --remote` casually. It moves pinned versions an
 ## Project DevKit repository
 
 - `.devkit/` is its own Git repository. It is excluded from the parent project and is never a submodule. It tracks `config.json`, `profile/`, `private/`, local reports and `.gitignore`. It ignores `engine/`, `generated/`, `mounts/`, `skills/*/`, `state.json`, `config.local.json`, `backups/` and `reports/git.log`.
-- The default agent is `project-devkit`. It owns only `.devkit/**`, keeps the DevKit repository clean, collects private data through `devkit private` and creates reports. Use `project-coder` for product source changes.
+- The default agent is `project-devkit`. It owns only `.devkit/**`, keeps the DevKit repository clean, collects private data through `devkit private -PrivateAction collect` and creates reports. Use `project-coder` for product source changes.
 - The harness denies every shell command except the DevKit CLI and the Git gateway. If a command is denied, ask the user; never bypass it with an alias, full path, interpreter or another tool.
 - Use the DevKit Git gateway for every `.devkit` Git operation. Never run raw `git` against `.devkit`, never use `-C` or `--git-dir` to leave it, and never operate on a product repository from the DevKit agent.
   - System runtime: `devkit git -Path <project> -GitArgumentsJson '<json>' [-Approve]`
@@ -63,13 +63,13 @@ Do not run `git submodule update --remote` casually. It moves pinned versions an
 - Exit code `3` means approval is required; rerun the exact command with `-Approve` or `--devkit-approve` only after the user agrees. Exit code `4` means a safety or policy refusal, including a gateway denial; never bypass it.
 - Always ask before pushing, pulling, fetching, changing a remote, resetting, cleaning, restoring, rebasing, merging, cherry-picking, reverting, deleting a branch or tag, amending a commit, any `--force`, a submodule command or a credential change.
 - The system runtime updates when the user runs `roms install devkit`. A portable engine updates with `devkit update -Path <project>`; the command copies the system runtime, runs setup and rolls back on failure. An older source is refused unless the user approves `-Force`. Never edit the installed runtime or `.devkit/engine/`.
-- Never collect or prune tracked or dirty files. Use `devkit private collect` to move accepted data into `.devkit/private`, verify the SHA-256 hash, link the original path back and commit. A file becomes a file link; a directory becomes one entry-folder junction. `private prune` removes the source-path link and keeps the committed copy only after the user passes `-Approve`. `private restore` and `private verify` make the move reversible and checkable. `-Force` bypasses the size caps only with explicit user approval.
+- Never collect or prune tracked or dirty files. Use `devkit private -PrivateAction collect` to move accepted data into `.devkit/private`, verify the SHA-256 hash, link the original path back and commit. A file becomes a file link; a directory becomes one entry-folder junction. `devkit private -PrivateAction prune` removes the source-path link and keeps the committed copy only after the user passes `-Approve`. `devkit private -PrivateAction restore` and `devkit private -PrivateAction verify` make the move reversible and checkable. `-Force` bypasses the size caps only with explicit user approval.
 
 ## Reports
 
 - Reports are created locally in `.devkit/reports/` with `devkit report`; they contain only engine metadata, command tokens, exit codes, reason codes and numeric counts.
 - Never add paths, project or repository names, URLs, secrets, file contents or free-form text to a report.
-- A report always has two send options. `report send -SendTarget local` copies it to `maintainer.reportTarget` or `<maintainer.coreRepository>/reports/inbox` and verifies the SHA-256 hash. `report send -SendTarget remote` uses `maintainer.reportRemote`. When the target is still the packaged DevKit default, `gh` is installed and authenticated, and the user approved, it posts the sanitized issue body to `devkit-core` and prints the issue URL. An overridden target or a missing or failing `gh` prepares the body and URL for manual submission instead.
+- A report always has two send options. `devkit report -ReportAction send -SendTarget local` copies it to `maintainer.reportTarget` or `<maintainer.coreRepository>/reports/inbox` and verifies the SHA-256 hash. `devkit report -ReportAction send -SendTarget remote` uses `maintainer.reportRemote`. When the target is still the packaged DevKit default, `gh` is installed and authenticated, and the user approved, it posts the sanitized issue body to `devkit-core` and prints the issue URL. An overridden target or a missing or failing `gh` prepares the body and URL for manual submission instead.
 - Sending is a separate user decision and requires `-Approve`. Create the local report first, show it, and ask before posting, copying or uploading it anywhere.
 - If no target is configured, ask the user for the `devkit-core` checkout path or issue URL, save it in `.devkit/config.json`, run `devkit setup`, and commit the config through the gateway.
 
@@ -92,9 +92,9 @@ Do not run `git submodule update --remote` casually. It moves pinned versions an
 
 ## Skills
 
-- Catalogue skills install to `.devkit/skills/<id>/` from the pinned `templates/skills/catalog.json` and are recorded in `.devkit/skills/lock.json`. Use `devkit skills list`, `add`, `remove` and `status`.
+- Catalogue skills install to `.devkit/skills/<id>/` from the pinned `templates/skills/catalog.json` and are recorded in `.devkit/skills/lock.json`. Use `devkit skills -Path <project> -SkillAction list|add|remove|status`.
 - Never edit installed skill content. Project-authored skills stay in `.devkit/profile/skills/` and are linked by `devkit setup`. Preserve user-managed files under a skill's `extensions/` directory.
-- `devkit skills add/remove` follows `git.mode` and takes no `-Approve` flag. In `manual` print the command; in `ask` run it only after the user agrees; in `auto` run routine changes.
+- `devkit skills -SkillAction add|remove` follows `git.mode` and takes no `-Approve` flag. In `manual` print the command; in `ask` run it only after the user agrees; in `auto` run routine changes.
 - Load only the skills relevant to the target repository and task.
 - A project skill supplies project rules; the matching global skill supplies the generic method. A project skill must not restate a global skill.
 - Load at most two skills before the first edit. Add a third only when the task crosses a documented boundary.

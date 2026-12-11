@@ -530,6 +530,18 @@ try {
     Write-Check -Condition ($CommandExit -eq 0) -Message "devkit.cmd version succeeds: $CommandText"
     Write-Check -Condition ($CommandText -eq $script:PackageVersion) -Message 'devkit.cmd prints the packaged version'
 
+    $Help = Invoke-DevKit -Arguments @('help')
+    Write-Check -Condition ($Help.ExitCode -eq 0) -Message 'devkit help succeeds'
+    Write-Check -Condition ($Help.Output -match '(?m)^\s*devkit git\s+-Path') -Message 'help shows the system Git gateway command'
+    Write-Check -Condition (-not ($Help.Output -match '(?m)^\s*devkit-git\.ps1\s+--devkit-project')) -Message 'help does not advertise a bare devkit-git.ps1 command'
+    Write-Check -Condition (-not ($Help.Output -match '(?m)^\s*devkit\.ps1\s+(init|setup|validate|doctor|git|private|skills|update|report|version)')) -Message 'help does not advertise a bare devkit.ps1 command'
+    Write-Check -Condition ($Help.Output.Contains('<runtime>\devkit-git.ps1')) -Message 'help locates the runtime Git wrapper'
+
+    $GatewayHelp = Invoke-TestGateway -Arguments @('--devkit-help')
+    Write-Check -Condition ($GatewayHelp.ExitCode -eq 0) -Message 'devkit-git help succeeds'
+    Write-Check -Condition ($GatewayHelp.Output.Contains('devkit git -Path')) -Message 'gateway help points at the system gateway'
+    Write-Check -Condition (-not ($GatewayHelp.Output -match '(?m)^\s*devkit-git\.ps1\s+--devkit-project')) -Message 'gateway help does not advertise a bare wrapper command'
+
     Write-Host ''
     Write-Host 'Test: plain workspace' -ForegroundColor Cyan
     $Plain = Join-Path $TestRoot 'plain-project'
@@ -668,7 +680,7 @@ description: Project-authored skill fixture.
     Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('devkit.cmd *')) -Message 'project-devkit allows the installed entry point'
     Write-Check -Condition ($ProjectAgentText -match 'system runtime') -Message 'project-devkit names the system runtime'
     Write-Check -Condition ($ProjectAgentText -match 'entry-folder junction') -Message 'project-devkit describes the directory link'
-    Write-Check -Condition ($ProjectAgentText -match 'keeps the committed private copy') -Message 'project-devkit describes prune correctly'
+    Write-Check -Condition ($ProjectAgentText -match 'keeps the committed\s+private\s+copy') -Message 'project-devkit describes prune correctly'
     Write-Check -Condition ($ProjectAgentText -match 'gh issue create') -Message 'project-devkit describes default report submission'
 
     $OpenClaudeAgentText = [System.IO.File]::ReadAllText((Join-Path $Plain '.openclaude/agents/project-devkit.md'))
@@ -2696,6 +2708,14 @@ description: Project-authored skill fixture.
     Write-Check -Condition ($AgentText.Contains('devkit git -Path')) -Message 'agent templates use the devkit git command'
     Write-Check -Condition ($AgentText.Contains('DEVKIT_RUNTIME_ROOT')) -Message 'agent templates explain the runtime fallback'
     Write-Check -Condition ($AgentText.Contains('roms install devkit')) -Message 'agent templates document the system update'
+    Write-Check -Condition ($AgentText.Contains('devkit skills -Path <project> -SkillAction list|add|remove|status')) -Message 'agent templates use the literal skills command'
+    Write-Check -Condition ($AgentText.Contains('-PrivateAction prune')) -Message 'agent templates use the literal private prune action'
+    Write-Check -Condition ($AgentText.Contains('-PrivateAction restore')) -Message 'agent templates use the literal private restore action'
+    Write-Check -Condition ($AgentText.Contains('-PrivateAction verify')) -Message 'agent templates use the literal private verify action'
+    Write-Check -Condition ($AgentText.Contains('devkit report -ReportAction send')) -Message 'agent templates use the literal report send action'
+    Write-Check -Condition (-not ($AgentText -match '`devkit skills (list|add|remove|status)`')) -Message 'agent templates do not use skills shorthand'
+    Write-Check -Condition (-not ($AgentText -match '`private (prune|restore|verify)`')) -Message 'agent templates do not use private shorthand'
+    Write-Check -Condition (-not ($AgentText -match '`report send`')) -Message 'agent templates do not use report send shorthand'
     Write-Check -Condition (-not ($AgentText -match 'devkit-git` from `PATH`|devkit-git from PATH')) -Message 'agent templates do not claim devkit-git is on PATH'
     Write-Check -Condition (-not ($AgentText -match '(?m)^\s*devkit-git\s+--devkit-project')) -Message 'agent templates do not call a bare devkit-git command'
     Write-Check -Condition (-not ($AgentText -match '(?m)^\s*devkit\.ps1\s+(private|report|setup|validate|doctor|update|skills|version|git)')) -Message 'agent templates do not call a bare devkit.ps1 command'

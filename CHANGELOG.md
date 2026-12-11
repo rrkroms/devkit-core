@@ -42,7 +42,8 @@
   `private`, `report send remote` and the Git gateway. Its templates use the
   installed `devkit` command for a system project, the portable
   `.devkit/engine/devkit.ps1` otherwise, and the gateway forms `devkit git` or
-  `.devkit/engine/devkit-git.ps1`.
+  `.devkit/engine/devkit-git.ps1`. The runtime `help` output uses the same forms
+  and locates `devkit-git.ps1` in the runtime or the portable engine.
 - Mapped the exit-code table across commands. `validate` uses `2` for a
   validation failure; commands that require Git exit `5` when Git is missing; a
   missing approval (`report send` and private `prune`/`restore`) exits `3`;

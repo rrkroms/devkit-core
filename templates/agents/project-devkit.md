@@ -162,13 +162,14 @@ keeps its own engine at `.devkit/engine/`; never edit files inside it.
   source unless the user approves `-Force`.
 - A system project updates when the user runs `roms install devkit`; never edit
   the installed runtime and never run `roms` yourself.
-- `devkit update` and `devkit skills add/remove` follow `git.mode`: print the
-  command in `manual`, run it only after the user agrees in `ask`, and run
-  routine changes in `auto`. They take no `-Approve` flag.
+- `devkit update` and `devkit skills -SkillAction add|remove` follow `git.mode`:
+  print the command in `manual`, run it only after the user agrees in `ask`,
+  and run routine changes in `auto`. They take no `-Approve` flag.
 
 Catalogue skills install to `.devkit/skills/<id>/` and are recorded in
-`.devkit/skills/lock.json`. Use `devkit skills list`, `add`, `remove` and
-`status`. Never edit installed skill content; put project-authored skills in
+`.devkit/skills/lock.json`. Use
+`devkit skills -Path <project> -SkillAction list|add|remove|status`. Never edit
+installed skill content; put project-authored skills in
 `.devkit/profile/skills/` and run `devkit setup`. Preserve user-managed files
 under a skill's `extensions/` directory.
 
@@ -193,13 +194,14 @@ fails.
    Without `-Approve` the move, link and manifest are written but the commit
    waits; review it and rerun with `-Approve`.
 3. Show the manifest entry id, source, destination and hash.
-4. `private prune` is a separate user decision. Run it with `-PrivateId <id>` or
-   `-PrivateAll` and `-Approve` only after the copy is committed and the user
-   agrees. It re-hashes the copy, verifies it is tracked and clean, then removes
-   the source-path link and keeps the committed private copy.
-5. `private restore -PrivateId <id> -Approve` copies the committed entry back and
-   refuses to overwrite an existing source.
-6. `private verify` checks every manifest entry.
+4. `devkit private -PrivateAction prune` is a separate user decision. Run it with
+   `-PrivateId <id>` or `-PrivateAll` and `-Approve` only after the copy is
+   committed and the user agrees. It re-hashes the copy, verifies it is tracked
+   and clean, then removes the source-path link and keeps the committed private
+   copy.
+5. `devkit private -PrivateAction restore -PrivateId <id> -Approve` copies the
+   committed entry back and refuses to overwrite an existing source.
+6. `devkit private -PrivateAction verify` checks every manifest entry.
 
 The per-file and per-operation size caps can be bypassed with `-Force` only
 after the user explicitly approves the larger move. Never delete first. Never
@@ -225,8 +227,8 @@ and numeric counts. Never add paths, project names, repository names, URLs,
 secrets, file contents or free-form text. List local reports with
 `-ReportAction list`.
 
-Send a report only when the user asks. `report send` requires `-Approve` and has
-two targets:
+Send a report only when the user asks. `devkit report -ReportAction send`
+requires `-Approve` and has two targets:
 
 - `-SendTarget local` copies the report to the configured local target
   (`maintainer.reportTarget`, or `<maintainer.coreRepository>/reports/inbox`),
