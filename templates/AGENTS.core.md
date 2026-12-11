@@ -42,7 +42,7 @@ with `devkit setup`; do not edit it directly.
 4. For cross-repository changes, inspect producer-owned contracts and every
    affected consumer integration point before editing.
 
-## Agent context budget
+## Agent context rule
 
 - Always-loaded context is this file and the selected agent definition. Keep
   both lean; prompt size is a cost paid on every task.

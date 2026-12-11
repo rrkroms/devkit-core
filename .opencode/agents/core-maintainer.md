@@ -169,15 +169,25 @@ and ask the developer before using it.
    developer. Do not commit, tag, push, publish, rewrite history or update a
    system runtime without explicit approval.
 
+## Agent context rule
+
+The context split is mandatory. Always-loaded agent context stays lean.
+
+- Universal rules live in `templates/AGENTS.core.md`.
+- Permissions and a task router live in `templates/agents/project-devkit.md`.
+- Task procedures live in `templates/agent-context/<agent>/<topic>.md` and are
+  generated to `.devkit/generated/agent-context/project-devkit/`.
+- Route every context file from the agent definition.
+- Never embed command lists, step-by-step procedures, repository history or
+  product facts in an always-loaded prompt.
+- Before changing an agent prompt, context template or generator, run
+  `devkit setup`, `devkit validate` and the `Static` suite. The suite enforces
+  the prompt size budget and router completeness.
+
 ## Engine rules
 
 - Keep `devkit-core` universal. No product-specific names, paths, contracts or
   private data belong in engine source, templates or tests.
-- Keep always-loaded agent context lean. Universal rules live in
-  `templates/AGENTS.core.md`; permissions and a task router live in
-  `templates/agents/project-devkit.md`; task procedures live in
-  `templates/agent-context/<agent>/<topic>.md`. Never turn a prompt back into a
-  command manual. The `Static` suite enforces the size budget and router.
 - Keep Windows PowerShell 5.1 and PowerShell 7+ compatible.
 - Preserve the project-local model: one `.devkit/` per project and no central
   registry. The installed RMS runtime is the default; `portable` is opt-in per

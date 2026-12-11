@@ -64,7 +64,7 @@
 
     $CoreTemplatePath = Join-Path $DevKitRoot 'templates/AGENTS.core.md'
     $CoreTemplateText = [System.IO.File]::ReadAllText($CoreTemplatePath)
-    Write-Check -Condition ($CoreTemplateText.Contains('## Agent context budget')) -Message 'core template states the agent context budget rule'
+    Write-Check -Condition ($CoreTemplateText.Contains('## Agent context rule')) -Message 'core template states the agent context rule'
     Write-Check -Condition ($CoreTemplateText.Contains('.devkit/generated/agent-context/<agent>/<topic>.md')) -Message 'core template points procedures at generated task context'
     Write-Check -Condition ($CoreTemplateText.Contains('devkit help')) -Message 'core template points commands at devkit help'
     Write-Check -Condition ($CoreTemplateText.Length -le 9000) -Message "core template stays within the 9000-character budget ($($CoreTemplateText.Length))"

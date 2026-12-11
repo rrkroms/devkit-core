@@ -188,7 +188,8 @@ description: Project-authored skill fixture.
     Write-Check -Condition ($CoreAgentText -match [regex]::Escape('gh issue view *')) -Message 'core-maintainer may read GitHub issues'
     Write-Check -Condition ($CoreAgentText -match 'devkit-core' -and $CoreAgentText -match 'GitHub') -Message 'core-maintainer routes reports to devkit-core issues'
     Write-Check -Condition (-not ($CoreAgentText -match '(?i)vendored engine by default|global engine opt-in')) -Message 'core-maintainer has no vendored or global default text'
-    Write-Check -Condition ($CoreAgentText.Contains('templates/agent-context/<agent>/<topic>.md')) -Message 'core-maintainer enforces the agent context budget rule'
+    Write-Check -Condition ($CoreAgentText.Contains('templates/agent-context/<agent>/<topic>.md')) -Message 'core-maintainer points at the task context templates'
+    Write-Check -Condition ($CoreAgentText -match '(?m)^## Agent context rule\r?$') -Message 'core-maintainer states the agent context rule'
 
     Write-Host ''
     Write-Host 'Test: skills' -ForegroundColor Cyan
