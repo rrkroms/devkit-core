@@ -756,12 +756,12 @@ description: Project-authored skill fixture.
     Write-Check -Condition (@($AfterRemoveLock.skills | Where-Object { $_.id -eq $script:OptionalSkillId }).Count -eq 0) -Message 'skills remove deletes the optional lock entry'
 
     $MandatoryRemove = Invoke-DevKit -Arguments @('skills', 'remove', 'fixture-skill', '-Path', $Plain)
-    Write-Check -Condition ($MandatoryRemove.ExitCode -ne 0) -Message 'skills remove refuses a mandatory skill without -Force'
+    Write-Check -Condition ($MandatoryRemove.ExitCode -eq 4) -Message 'skills remove refuses a mandatory skill without -Force with exit code 4'
     Write-Check -Condition ($MandatoryRemove.Output -match 'mandatory') -Message 'mandatory removal explains the -Force requirement'
     Assert-Path -Path $PlainSkillFile -Label 'mandatory skill after refused removal'
 
     $MandatoryAdd = Invoke-DevKit -Arguments @('skills', 'add', 'fixture-skill', '-Path', $Plain)
-    Write-Check -Condition ($MandatoryAdd.ExitCode -ne 0) -Message 'skills add refuses a mandatory skill'
+    Write-Check -Condition ($MandatoryAdd.ExitCode -eq 4) -Message 'skills add refuses a mandatory skill with exit code 4'
     Write-Check -Condition ($MandatoryAdd.Output -match 'mandatory') -Message 'mandatory add explains that setup installs it'
 
     $MandatoryForce = Invoke-DevKit -Arguments @('skills', 'remove', 'fixture-skill', '-Path', $Plain, '-Force')
@@ -976,7 +976,7 @@ description: Project-authored skill fixture.
     finally {
         $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
     }
-    Write-Check -Condition ($OlderUpdate.ExitCode -ne 0) -Message 'older source is refused'
+    Write-Check -Condition ($OlderUpdate.ExitCode -eq 4) -Message 'older source is refused with exit code 4'
     Write-Check -Condition ($OlderUpdate.Output -match '-Force') -Message 'older refusal names -Force'
 
     try {
@@ -1462,7 +1462,7 @@ description: Project-authored skill fixture.
     $TrackedInit = Invoke-DevKit -Arguments @('init', '-Path', $TrackedProject, '-ProjectId', 'tracked-project')
     Write-Check -Condition ($TrackedInit.ExitCode -eq 0) -Message "tracked fixture initializes: $($TrackedInit.Output)"
     $TrackedSetup = Invoke-DevKit -Arguments @('setup', '-Path', $TrackedProject, '-Force')
-    Write-Check -Condition ($TrackedSetup.ExitCode -ne 0) -Message 'setup refuses to replace a tracked path'
+    Write-Check -Condition ($TrackedSetup.ExitCode -eq 4) -Message 'setup refuses to replace a tracked path with exit code 4'
     Write-Check -Condition ($TrackedSetup.Output -match 'Refusing to replace tracked path') -Message 'tracked-path error explains the refusal'
     Assert-Content -Path (Join-Path $TrackedOpenCode 'README.md') -Pattern 'tracked tool configuration' -Label 'tracked file is unchanged'
 
@@ -1608,7 +1608,7 @@ description: Project-authored skill fixture.
         'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
         '-PrivateSource', 'tracked.txt', '-Approve'
     )
-    Write-Check -Condition ($TrackedCollect.ExitCode -ne 0) -Message 'tracked files are refused'
+    Write-Check -Condition ($TrackedCollect.ExitCode -eq 4) -Message 'tracked files are refused with exit code 4'
     Write-Check -Condition ($TrackedCollect.Output -match 'tracked file') -Message 'tracked refusal explains the problem'
 
     [System.IO.File]::WriteAllText((Join-Path $PrivateEngine '.env'), "TOKEN=1`n")
@@ -1616,7 +1616,7 @@ description: Project-authored skill fixture.
         'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
         '-PrivateSource', '.env', '-Approve'
     )
-    Write-Check -Condition ($SecretCollect.ExitCode -ne 0) -Message 'secret file names are refused'
+    Write-Check -Condition ($SecretCollect.ExitCode -eq 4) -Message 'secret file names are refused with exit code 4'
     Write-Check -Condition ($SecretCollect.Output -match 'environment files are secrets') -Message 'secret refusal explains the problem'
     Remove-Item -LiteralPath (Join-Path $PrivateEngine '.env') -Force
 
@@ -1626,8 +1626,29 @@ description: Project-authored skill fixture.
         'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
         '-PrivateSource', $OutsidePrivate, '-Approve'
     )
-    Write-Check -Condition ($OutsideCollect.ExitCode -ne 0) -Message 'sources outside the project are refused'
+    Write-Check -Condition ($OutsideCollect.ExitCode -eq 4) -Message 'sources outside the project are refused with exit code 4'
     Write-Check -Condition ($OutsideCollect.Output -match 'must be inside the project') -Message 'outside refusal explains the problem'
+
+    $GitMetadataCollect = Invoke-DevKit -Arguments @(
+        'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
+        '-PrivateSource', '.git', '-Approve'
+    )
+    Write-Check -Condition ($GitMetadataCollect.ExitCode -eq 4) -Message 'Git metadata is refused with exit code 4'
+    Write-Check -Condition ($GitMetadataCollect.Output -match 'Git metadata') -Message 'Git metadata refusal explains the problem'
+
+    $WholeProjectCollect = Invoke-DevKit -Arguments @(
+        'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
+        '-PrivateSource', '.', '-Approve'
+    )
+    Write-Check -Condition ($WholeProjectCollect.ExitCode -eq 4) -Message 'collecting the whole project is refused with exit code 4'
+    Write-Check -Condition ($WholeProjectCollect.Output -match 'whole project') -Message 'whole-project refusal explains the problem'
+
+    $EscapeCollect = Invoke-DevKit -Arguments @(
+        'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
+        '-PrivateSource', 'notes/research.md', '-PrivateDestination', '../escape.md', '-Approve'
+    )
+    Write-Check -Condition ($EscapeCollect.ExitCode -eq 4) -Message 'a destination escape is refused with exit code 4'
+    Write-Check -Condition ($EscapeCollect.Output -match 'devkit/private') -Message 'destination escape explains the problem'
 
     $CollectWaiting = Invoke-DevKit -Arguments @(
         'private', '-Path', $PrivateEngine, '-PrivateAction', 'collect',
@@ -1687,9 +1708,17 @@ description: Project-authored skill fixture.
     [System.IO.File]::WriteAllText($ManifestPath, $ManifestText)
 
     $PruneWaiting = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'prune', '-PrivateId', $PrivateEntry.id)
-    Write-Check -Condition ($PruneWaiting.ExitCode -ne 0) -Message 'private prune requires approval'
+    Write-Check -Condition ($PruneWaiting.ExitCode -eq 3) -Message 'private prune requires approval with exit code 3'
     Write-Check -Condition ($PruneWaiting.Output -match 'Rerun with -Approve') -Message 'prune approval message is explicit'
     Assert-Path -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after denied prune'
+
+    $TrackedPruneSource = Invoke-TestGit -RepositoryPath $PrivateEngine -Arguments @('add', '-f', 'notes/research.md')
+    Write-Check -Condition ($TrackedPruneSource.ExitCode -eq 0) -Message "prune fixture stages the source link: $($TrackedPruneSource.Output)"
+    $TrackedPrune = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'prune', '-PrivateId', $PrivateEntry.id, '-Approve')
+    Write-Check -Condition ($TrackedPrune.ExitCode -eq 4) -Message 'prune refuses a tracked source link with exit code 4'
+    Write-Check -Condition ($TrackedPrune.Output -match 'tracked') -Message 'tracked prune refusal explains the problem'
+    $UntrackPruneSource = Invoke-TestGit -RepositoryPath $PrivateEngine -Arguments @('reset', '--', 'notes/research.md')
+    Write-Check -Condition ($UntrackPruneSource.ExitCode -eq 0) -Message 'prune fixture unstages the source link'
 
     $Prune = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'prune', '-PrivateId', $PrivateEntry.id, '-Approve')
     Write-Check -Condition ($Prune.ExitCode -eq 0) -Message "private prune succeeds: $($Prune.Output)"
@@ -1699,7 +1728,7 @@ description: Project-authored skill fixture.
     Write-Check -Condition ($VerifyPruned.ExitCode -eq 0) -Message 'private verify accepts a pruned entry'
 
     $RestoreWaiting = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'restore', '-PrivateId', $PrivateEntry.id)
-    Write-Check -Condition ($RestoreWaiting.ExitCode -ne 0) -Message 'private restore requires approval'
+    Write-Check -Condition ($RestoreWaiting.ExitCode -eq 3) -Message 'private restore requires approval with exit code 3'
     Assert-NoPath -Path (Join-Path $PrivateEngine 'notes/research.md') -Label 'private source after denied restore'
 
     $Restore = Invoke-DevKit -Arguments @('private', '-Path', $PrivateEngine, '-PrivateAction', 'restore', '-PrivateId', $PrivateEntry.id, '-Approve')
@@ -1804,6 +1833,12 @@ description: Project-authored skill fixture.
     Write-Check -Condition ($LegacyCommit.ExitCode -eq 0) -Message 'legacy fixture commits the store and manifest'
     $LegacyVerify = Invoke-DevKit -Arguments @('private', '-Path', $PrivateLegacy, '-PrivateAction', 'verify')
     Write-Check -Condition ($LegacyVerify.ExitCode -eq 0) -Message "legacy verify accepts the collected entry: $($LegacyVerify.Output)"
+    $LegacyOriginal = [System.IO.File]::ReadAllText($LegacySource)
+    [System.IO.File]::WriteAllText($LegacySource, "changed body`n")
+    $LegacyChangedPrune = Invoke-DevKit -Arguments @('private', '-Path', $PrivateLegacy, '-PrivateAction', 'prune', '-PrivateId', 'legacy000001', '-Approve')
+    Write-Check -Condition ($LegacyChangedPrune.ExitCode -eq 4) -Message 'prune refuses a changed source with exit code 4'
+    Write-Check -Condition ($LegacyChangedPrune.Output -match 'changed after collection') -Message 'changed-source refusal explains the problem'
+    [System.IO.File]::WriteAllText($LegacySource, $LegacyOriginal)
     $LegacyPrune = Invoke-DevKit -Arguments @('private', '-Path', $PrivateLegacy, '-PrivateAction', 'prune', '-PrivateId', 'legacy000001', '-Approve')
     Write-Check -Condition ($LegacyPrune.ExitCode -eq 0) -Message "legacy prune deletes the source: $($LegacyPrune.Output)"
     Assert-NoPath -Path $LegacySource -Label 'legacy source after prune'
@@ -2297,7 +2332,7 @@ description: Project-authored skill fixture.
         )
     }
     $TrackedManage = Invoke-DevKit -Arguments @('setup', '-Path', $FolderProject)
-    Write-Check -Condition ($TrackedManage.ExitCode -ne 0) -Message 'manage mode refuses a tracked target'
+    Write-Check -Condition ($TrackedManage.ExitCode -eq 4) -Message 'manage mode refuses a tracked target with exit code 4'
     Write-Check -Condition ($TrackedManage.Output -match 'Refusing to replace tracked path') -Message 'tracked managed target explains the refusal'
 
     Set-TestConfig -Path (Join-Path $FolderProject '.devkit/config.json') -Mutate {
@@ -2496,7 +2531,7 @@ description: Project-authored skill fixture.
     Write-Check -Condition ($BackupInit.ExitCode -eq 0) -Message "backup fixture initializes: $($BackupInit.Output)"
     [System.IO.File]::WriteAllText((Join-Path $BackupProject 'AGENTS.md'), "user-owned content`n")
     $NoForce = Invoke-DevKit -Arguments @('setup', '-Path', $BackupProject)
-    Write-Check -Condition ($NoForce.ExitCode -ne 0) -Message 'setup refuses to replace a regular file without -Force'
+    Write-Check -Condition ($NoForce.ExitCode -eq 4) -Message 'setup refuses to replace a regular file without -Force with exit code 4'
     Write-Check -Condition ($NoForce.Output -match 'Rerun with -Force') -Message 'setup explains the -Force requirement'
 
     $BackupRoot = Join-Path $BackupProject '.devkit/backups'
@@ -2612,6 +2647,12 @@ description: Project-authored skill fixture.
     finally {
         $env:PATH = $SavedPath
     }
+
+    $Reinit = Invoke-DevKit -Arguments @('init', '-Path', $Plain)
+    Write-Check -Condition ($Reinit.ExitCode -eq 4) -Message 'init refuses an existing config without -Force with exit code 4'
+    Write-Check -Condition ($Reinit.Output -match 'already initialized') -Message 're-init refusal explains the -Force requirement'
+    $UsageError = Invoke-DevKit -Arguments @('private', '-Path', $Plain, '-PrivateAction', 'collect')
+    Write-Check -Condition ($UsageError.ExitCode -eq 1) -Message 'usage errors still exit 1'
 
     Write-Host ''
     Write-Host 'Test: documentation consistency' -ForegroundColor Cyan

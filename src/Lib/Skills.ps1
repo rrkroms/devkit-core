@@ -606,7 +606,7 @@ function Install-DevKitSkill {
         if (Test-Path -LiteralPath $InstallPath) {
             $ExistingItem = Get-Item -LiteralPath $InstallPath -Force
             if (Test-DevKitIsLink -Item $ExistingItem) {
-                throw "Refusing to replace the skill link '$InstallPath'. Remove it and rerun the install."
+                throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to replace the skill link '$InstallPath'. Remove it and rerun the install.")
             }
             if (-not $ExistingItem.PSIsContainer) {
                 throw "The skill install path is not a directory: '$InstallPath'."

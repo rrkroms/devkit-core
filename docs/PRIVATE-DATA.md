@@ -226,14 +226,17 @@ as schema 2 on the next change. `kind` is `file` or `directory`; `linkType` is
 | `pruned` | The original link or source was removed; the private copy remains |
 | `restored` | The original path was copied back from the private store |
 
-`prune` requires `-Approve`. It re-hashes the committed copy, verifies that Git
-tracks it and that it is clean, then re-hashes the source and removes the source
-link (or the source file for a `collected` entry). The committed private copy
-remains. Use `-PrivateAll` to select every prunable entry.
+`prune` requires `-Approve`; without it the command exits with code `3`. It
+re-hashes the committed copy, verifies that Git tracks it and that it is clean,
+then re-hashes the source and removes the source link (or the source file for a
+`collected` entry). A tracked or changed source is refused with code `4`. The
+committed private copy remains. Use `-PrivateAll` to select every prunable
+entry.
 
-`restore` requires `-Approve`. It copies a pruned entry back to its original
-path, verifies the hash and refuses to overwrite an existing source. The private
-store copy remains and the entry becomes `restored`.
+`restore` requires `-Approve`; without it the command exits with code `3`. It
+copies a pruned entry back to its original path, verifies the hash and refuses
+to overwrite an existing source with code `4`. The private store copy remains
+and the entry becomes `restored`.
 
 `verify` checks every manifest entry or one `-PrivateId`. It compares the stored
 hash with the private copy and with the original path according to the entry

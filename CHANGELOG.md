@@ -40,9 +40,11 @@
 - Both DevKit agents remain primary, never subagents. `project-devkit` applies
   `git.mode` to `devkit update` and `devkit skills`; `-Approve` stays scoped to
   `private`, `report send remote` and the Git gateway.
-- Documented the exit-code table. `validate` uses `2` for a validation failure;
-  commands that require Git exit `5` when Git is missing, and `report send`
-  without `-Approve` exits `3`.
+- Mapped the exit-code table across commands. `validate` uses `2` for a
+  validation failure; commands that require Git exit `5` when Git is missing; a
+  missing approval (`report send` and private `prune`/`restore`) exits `3`;
+  safety and policy refusals exit `4`; usage, config and environment errors
+  remain `1`.
 - Updated all documentation and examples for the runtime package, schema 2,
   engine modes, skills, private move-and-link and default reports.
 

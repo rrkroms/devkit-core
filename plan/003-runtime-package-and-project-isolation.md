@@ -670,10 +670,11 @@ excluded from the product repository.
 | G10 | Reports outside the 0.4 scope | Default target is the devkit-core repo issue URL; `report send remote` may post with `gh` only with `-Approve`; a user/agent override switches to prepare-only and manual send | 7a |
 | G11 | Git gateway oversized | Keep the gateway as is; a future optional feature lets the agent use the `.devkit` repository Git directly | - |
 | G12 | Docs and agent/model guidance overlap | One owner per fact: agent text and generated `AGENTS.core.md` in 7b; user docs in 8 | 7b, 8 |
-| G13 | Inconsistent exit codes | Document the table; `validate` = 2; new commands follow it; full mapping deferred | 5b, 8 |
+| G13 | Inconsistent exit codes | Document the table; `validate` = 2; every command maps usage `1`, approval `3`, safety/policy `4` and missing Git `5`; tests pin each class | 5b, 8 |
 
-G13 was added to the register after the original G1-G12 list. It is
-documentation-only except for `validate` and the new commands.
+G13 was added to the register after the original G1-G12 list. The mapping
+covers `validate`, private data, skills, update, init/setup guards, reports and
+the Git gateway.
 
 ### 10.1 Exit codes
 
@@ -687,8 +688,11 @@ documentation-only except for `validate` and the new commands.
 | 5 | missing runtime dependency (Git or PowerShell) |
 | other | Git passthrough for `devkit git` |
 
-Full mapping of the frozen report and git gateway paths is deferred to a later
-change.
+Every command maps its failures. A missing approval exits `3`; a safety or
+policy refusal exits `4`; usage, config and environment errors remain `1`. The
+top-level script reads the code from the exception's `DevKitExitCode` data, so
+a refusal keeps its code even when it is thrown deep inside a library function.
+The report and Git gateway paths use the same table.
 
 ## 11. Removed and changed
 
@@ -876,8 +880,8 @@ Decided:
   `-Approve`; an override switches to prepare-only and manual send;
 - git gateway stays as is; direct `.devkit` git for agents is a future optional
   feature;
-- exit codes follow the table for `validate` and new commands; full mapping is
-  deferred to a later change;
+- exit codes follow the table for every command: usage `1`, validation `2`,
+  approval `3`, safety/policy `4`, missing Git `5`;
 - one phase per commit; the build agent commits, only the user pushes;
 - both DevKit agents stay primary with the current boundaries; phase 7b revises
   them for the runtime package;

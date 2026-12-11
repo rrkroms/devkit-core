@@ -47,7 +47,7 @@ function Remove-DevKitLinkPath {
 
     $Item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
     if (-not (Test-DevKitIsLink -Item $Item)) {
-        throw "Refusing to remove a non-link path: $Path"
+        throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to remove a non-link path: $Path")
     }
 
     try {
@@ -291,7 +291,7 @@ function Set-DevKitLink {
     if ($Exists) {
         if ($null -eq $ExistingItem) {
             if (-not $Force) {
-                throw "Existing path could not be inspected and may be a broken link: '$LinkPath'. Rerun with -Force to replace it after backup."
+                throw (New-DevKitExitException -ExitCode 4 -Message "Existing path could not be inspected and may be a broken link: '$LinkPath'. Rerun with -Force to replace it after backup.")
             }
         }
         elseif (Test-DevKitIsLink -Item $ExistingItem) {
@@ -306,7 +306,7 @@ function Set-DevKitLink {
                 }
             }
             if (-not $Force) {
-                throw "Existing link '$LinkPath' points to '$ExistingTarget', not '$TargetPath'. Rerun with -Force to repair it after backup."
+                throw (New-DevKitExitException -ExitCode 4 -Message "Existing link '$LinkPath' points to '$ExistingTarget', not '$TargetPath'. Rerun with -Force to repair it after backup.")
             }
         }
         elseif (-not $ExistingItem.PSIsContainer -and (Test-Path -LiteralPath $TargetPath -PathType Leaf)) {
@@ -320,12 +320,12 @@ function Set-DevKitLink {
                 }
             }
             if (-not $Force) {
-                throw "Existing file '$LinkPath' differs from '$TargetPath'. Rerun with -Force to replace it after backup."
+                throw (New-DevKitExitException -ExitCode 4 -Message "Existing file '$LinkPath' differs from '$TargetPath'. Rerun with -Force to replace it after backup.")
             }
         }
         else {
             if (-not $Force) {
-                throw "Existing path '$LinkPath' is not a link. Rerun with -Force to replace it after backup."
+                throw (New-DevKitExitException -ExitCode 4 -Message "Existing path '$LinkPath' is not a link. Rerun with -Force to replace it after backup.")
             }
         }
 

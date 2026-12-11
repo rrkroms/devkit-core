@@ -70,7 +70,7 @@ function Invoke-DevKitSkills {
                 throw "Skill '$Id' is not in the catalog."
             }
             if ($Entry.install -ne 'optional') {
-                throw "Skill '$Id' is mandatory and installs during devkit setup."
+                throw (New-DevKitExitException -ExitCode 4 -Message "Skill '$Id' is mandatory and installs during devkit setup.")
             }
 
             $Lock = Read-DevKitSkillLock -ProjectRoot $ProjectRoot -AllowMissing
@@ -104,7 +104,7 @@ function Invoke-DevKitSkills {
                 }
             }
             if ($null -ne $CatalogEntry -and $CatalogEntry.install -eq 'mandatory' -and -not $Force) {
-                throw "Skill '$Id' is mandatory. Rerun with -Force to remove it."
+                throw (New-DevKitExitException -ExitCode 4 -Message "Skill '$Id' is mandatory. Rerun with -Force to remove it.")
             }
 
             if ($Installed) {

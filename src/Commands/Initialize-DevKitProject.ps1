@@ -31,7 +31,7 @@ function Initialize-DevKitProject {
     $Ancestor = Split-Path -Parent $ProjectRoot
     while (-not [string]::IsNullOrWhiteSpace($Ancestor)) {
         if (Test-Path -LiteralPath (Join-Path $Ancestor '.devkit/config.json') -PathType Leaf) {
-            throw "Refusing to initialize nested DevKit state: '$ProjectRoot' is inside the DevKit project '$Ancestor'."
+            throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to initialize nested DevKit state: '$ProjectRoot' is inside the DevKit project '$Ancestor'.")
         }
         $Parent = Split-Path -Parent $Ancestor
         if ($Parent -eq $Ancestor) {
@@ -53,7 +53,7 @@ function Initialize-DevKitProject {
 
     if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
         if (-not $Force) {
-            throw "Project already initialized: '$ConfigPath'. Rerun with -Force to replace the config."
+            throw (New-DevKitExitException -ExitCode 4 -Message "Project already initialized: '$ConfigPath'. Rerun with -Force to replace the config.")
         }
         $ConfigBackup = Backup-DevKitPath -Path $ConfigPath
         Write-Host "Backed up existing config to '$ConfigBackup'" -ForegroundColor Yellow
@@ -189,12 +189,12 @@ function Initialize-DevKitProject {
         if (-not (Test-DevKitSamePath -FirstPath $script:DevKitSourceRoot -SecondPath $EngineDestination)) {
             if (Test-Path -LiteralPath $EngineDestination) {
                 if (-not $Force) {
-                    throw "Portable engine destination already exists: '$EngineDestination'. Rerun with -Force to replace it."
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Portable engine destination already exists: '$EngineDestination'. Rerun with -Force to replace it.")
                 }
                 $HasEngine = Test-DevKitRuntimeRoot -Path $EngineDestination
                 $HasEntries = $null -ne (Get-ChildItem -LiteralPath $EngineDestination -Force | Select-Object -First 1)
                 if (-not $HasEngine -and $HasEntries) {
-                    throw "Refusing to replace '$EngineDestination' because it is not empty and does not look like a DevKit runtime. Remove it manually."
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to replace '$EngineDestination' because it is not empty and does not look like a DevKit runtime. Remove it manually.")
                 }
                 Remove-DevKitPath -Path $EngineDestination
             }

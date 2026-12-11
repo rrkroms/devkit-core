@@ -46,7 +46,7 @@ function Read-DevKitPrivateManifest {
 
     $Item = Get-Item -LiteralPath $Path -Force
     if (Test-DevKitIsLink -Item $Item) {
-        throw 'The private data manifest must not be a link.'
+        throw (New-DevKitExitException -ExitCode 4 -Message 'The private data manifest must not be a link.')
     }
 
     try {
@@ -82,7 +82,7 @@ function Write-DevKitPrivateManifest {
     }
     $Item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
     if ($null -ne $Item -and (Test-DevKitIsLink -Item $Item)) {
-        throw 'The private data manifest must not be a link.'
+        throw (New-DevKitExitException -ExitCode 4 -Message 'The private data manifest must not be a link.')
     }
 
     $Json = $Manifest | ConvertTo-Json -Depth 10
@@ -155,13 +155,13 @@ function Get-DevKitPrivateFileList {
         foreach ($Item in @(Get-ChildItem -LiteralPath $Directory -Force -ErrorAction Stop)) {
             if ($Item.Name -eq '.git' -or $Item.Name -eq '.devkit') {
                 if ($RefuseSkipped) {
-                    throw "Refusing to collect a directory that contains '$($Item.Name)' metadata: '$($Item.FullName)'."
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to collect a directory that contains '$($Item.Name)' metadata: '$($Item.FullName)'.")
                 }
                 continue
             }
             if (Test-DevKitIsLink -Item $Item) {
                 if ($RefuseSkipped) {
-                    throw "Refusing to collect a directory that contains a link: '$($Item.FullName)'."
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to collect a directory that contains a link: '$($Item.FullName)'.")
                 }
                 continue
             }
@@ -262,13 +262,13 @@ function Assert-DevKitPrivateSize {
     foreach ($File in $Files) {
         $Size = [long]((Get-Item -LiteralPath $File -Force).Length)
         if ($Size -gt $MaxFileBytes) {
-            throw ("Private data is too large: {0} in '{1}' (limit {2} per file). Move datasets to a datasets mount, or rerun with -Force." -f (Format-DevKitPrivateSize -Bytes $Size), $File, (Format-DevKitPrivateSize -Bytes $MaxFileBytes))
+            throw (New-DevKitExitException -ExitCode 4 -Message ("Private data is too large: {0} in '{1}' (limit {2} per file). Move datasets to a datasets mount, or rerun with -Force." -f (Format-DevKitPrivateSize -Bytes $Size), $File, (Format-DevKitPrivateSize -Bytes $MaxFileBytes)))
         }
         $Total += $Size
     }
 
     if ($Total -gt $MaxTotalBytes) {
-        throw ("Private data is too large: {0} across {1} files (limit {2}). Move datasets to a datasets mount, or rerun with -Force." -f (Format-DevKitPrivateSize -Bytes $Total), @($Files).Count, (Format-DevKitPrivateSize -Bytes $MaxTotalBytes))
+        throw (New-DevKitExitException -ExitCode 4 -Message ("Private data is too large: {0} across {1} files (limit {2}). Move datasets to a datasets mount, or rerun with -Force." -f (Format-DevKitPrivateSize -Bytes $Total), @($Files).Count, (Format-DevKitPrivateSize -Bytes $MaxTotalBytes)))
     }
 }
 
@@ -370,25 +370,25 @@ function Assert-DevKitPrivateSource {
     if (-not (Test-Path -LiteralPath $FullPath)) {
         throw "Private data source not found: '$FullPath'"
     }
-    if (-not (Test-DevKitPathWithin -ParentPath $ProjectRoot -ChildPath $FullPath)) {
-        throw "Private data source must be inside the project: '$FullPath'"
-    }
     if (Test-DevKitSamePath -FirstPath $ProjectRoot -SecondPath $FullPath) {
-        throw 'Refusing to collect the whole project. Pass a file or a subdirectory.'
+        throw (New-DevKitExitException -ExitCode 4 -Message 'Refusing to collect the whole project. Pass a file or a subdirectory.')
+    }
+    if (-not (Test-DevKitPathWithin -ParentPath $ProjectRoot -ChildPath $FullPath)) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Private data source must be inside the project: '$FullPath'")
     }
 
     $Relative = (Get-DevKitRelativePath -RootPath $ProjectRoot -Path $FullPath) -replace '\\', '/'
     $Segments = @($Relative -split '/')
     if ($Segments -contains '.git') {
-        throw 'Refusing to collect Git metadata.'
+        throw (New-DevKitExitException -ExitCode 4 -Message 'Refusing to collect Git metadata.')
     }
     if ($Segments -contains '.devkit') {
-        throw 'Refusing to collect data already inside the project DevKit repository.'
+        throw (New-DevKitExitException -ExitCode 4 -Message 'Refusing to collect data already inside the project DevKit repository.')
     }
 
     $Item = Get-Item -LiteralPath $FullPath -Force
     if (Test-DevKitIsLink -Item $Item) {
-        throw "Refusing to follow a link: '$FullPath'"
+        throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to follow a link: '$FullPath'")
     }
     if ($IsDirectory -and -not $Item.PSIsContainer) {
         throw "Expected a directory: '$FullPath'"
@@ -412,15 +412,15 @@ function Assert-DevKitPrivateSource {
         $Leaf = Split-Path -Leaf $File
         $Reason = Get-DevKitPrivateSensitiveReason -Name $Leaf
         if (-not [string]::IsNullOrWhiteSpace($Reason)) {
-            throw "Refusing to collect '$Leaf': $Reason."
+            throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to collect '$Leaf': $Reason.")
         }
 
         $State = Get-DevKitPrivateSourceState -Path $File
         if ($State.Tracked) {
-            throw "Refusing to collect a tracked file: '$File'. Commit, remove or untrack it first."
+            throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to collect a tracked file: '$File'. Commit, remove or untrack it first.")
         }
         if ($State.Dirty) {
-            throw "Refusing to collect a file with uncommitted changes: '$File'."
+            throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to collect a file with uncommitted changes: '$File'.")
         }
     }
 
@@ -444,12 +444,12 @@ function Resolve-DevKitPrivateDestination {
     $HadTrailingSeparator = $Value.EndsWith('/') -or $Value.EndsWith('\')
     $Value = ($Value -replace '\\', '/').Trim('/')
     if ([System.IO.Path]::IsPathRooted($Value) -or $Value -match '(^|/)\.\.(/|$)') {
-        throw "Private data destination must be a relative path under .devkit/private: '$Destination'"
+        throw (New-DevKitExitException -ExitCode 4 -Message "Private data destination must be a relative path under .devkit/private: '$Destination'")
     }
 
     $FullPath = Get-DevKitNormalizedPath -Path (Join-Path $PrivateRoot $Value)
     if (-not (Test-DevKitPathWithin -ParentPath $PrivateRoot -ChildPath $FullPath)) {
-        throw "Private data destination escapes .devkit/private: '$Destination'"
+        throw (New-DevKitExitException -ExitCode 4 -Message "Private data destination escapes .devkit/private: '$Destination'")
     }
 
     if (-not $SourceIsDirectory) {
@@ -570,13 +570,13 @@ function Invoke-DevKitPrivateCollect {
         -SourcePath $SourceFull `
         -SourceIsDirectory:$SourceIsDirectory
     if ($SourceIsDirectory -and (Test-Path -LiteralPath $DestinationFull -PathType Leaf)) {
-        throw "Private data destination is a file, not a directory: '$DestinationFull'"
+        throw (New-DevKitExitException -ExitCode 4 -Message "Private data destination is a file, not a directory: '$DestinationFull'")
     }
     if ($SourceIsDirectory -and (Test-Path -LiteralPath $DestinationFull -PathType Container)) {
-        throw "Private data destination already exists: '$DestinationFull'"
+        throw (New-DevKitExitException -ExitCode 4 -Message "Private data destination already exists: '$DestinationFull'")
     }
     if (-not $SourceIsDirectory -and (Test-Path -LiteralPath $DestinationFull -PathType Container)) {
-        throw "Private data destination is a directory, not a file: '$DestinationFull'"
+        throw (New-DevKitExitException -ExitCode 4 -Message "Private data destination is a directory, not a file: '$DestinationFull'")
     }
 
     $DestinationRelative = Get-DevKitPrivateProjectRelativePath -ProjectRoot $ProjectRoot -Path $DestinationFull
@@ -621,7 +621,7 @@ function Invoke-DevKitPrivateCollect {
 
         if (-not $SourceIsDirectory -and (Test-Path -LiteralPath $DestinationFull -PathType Leaf)) {
             if ((Get-DevKitFileHash -Path $DestinationFull) -ne (Get-DevKitFileHash -Path $UnitRoot)) {
-                throw "A different file already exists at '$DestinationFull'. Refusing to overwrite it."
+                throw (New-DevKitExitException -ExitCode 4 -Message "A different file already exists at '$DestinationFull'. Refusing to overwrite it.")
             }
         }
         else {
@@ -862,7 +862,7 @@ function Invoke-DevKitPrivatePrune {
     )
 
     if (-not $Approve) {
-        throw 'Pruning removes the source link and keeps the private copy. Rerun with -Approve only after the collected copy is committed.'
+        throw (New-DevKitExitException -ExitCode 3 -Message 'Pruning removes the source link and keeps the private copy. Rerun with -Approve only after the collected copy is committed.')
     }
 
     $Selection = Get-DevKitPrivatePruneTargets -ProjectRoot $ProjectRoot -Id $Id -All:$All
@@ -913,7 +913,7 @@ function Invoke-DevKitPrivatePrune {
             }
             $State = Get-DevKitPrivateSourceState -Path $SourceFull
             if ($State.Tracked) {
-                throw "Source link is tracked: '$($Entry.source)'. Refusing to remove it."
+                throw (New-DevKitExitException -ExitCode 4 -Message "Source link is tracked: '$($Entry.source)'. Refusing to remove it.")
             }
             $Prepared += [pscustomobject]@{
                 Entry  = $Entry
@@ -927,14 +927,14 @@ function Invoke-DevKitPrivatePrune {
             throw "Source is already missing: '$($Entry.source)'. Run devkit private verify or devkit private restore."
         }
         if ((Get-DevKitFileHash -Path $SourceFull) -ne $Entry.sha256) {
-            throw "Source changed after collection: '$($Entry.source)'. Refusing to delete it."
+            throw (New-DevKitExitException -ExitCode 4 -Message "Source changed after collection: '$($Entry.source)'. Refusing to delete it.")
         }
         $State = Get-DevKitPrivateSourceState -Path $SourceFull
         if ($State.Tracked) {
-            throw "Source is tracked: '$($Entry.source)'. Refusing to delete it."
+            throw (New-DevKitExitException -ExitCode 4 -Message "Source is tracked: '$($Entry.source)'. Refusing to delete it.")
         }
         if ($State.Dirty) {
-            throw "Source has uncommitted changes: '$($Entry.source)'. Refusing to delete it."
+            throw (New-DevKitExitException -ExitCode 4 -Message "Source has uncommitted changes: '$($Entry.source)'. Refusing to delete it.")
         }
         $Prepared += [pscustomobject]@{
             Entry  = $Entry
@@ -981,7 +981,7 @@ function Invoke-DevKitPrivateRestore {
     )
 
     if (-not $Approve) {
-        throw 'Restoring writes the original path back into the project. Rerun with -Approve.'
+        throw (New-DevKitExitException -ExitCode 3 -Message 'Restoring writes the original path back into the project. Rerun with -Approve.')
     }
 
     $Manifest = Read-DevKitPrivateManifest -ProjectRoot $ProjectRoot
@@ -1005,7 +1005,7 @@ function Invoke-DevKitPrivateRestore {
         -ProjectRoot $ProjectRoot `
         -EngineRoot $script:DevKitSourceRoot
     if (Test-Path -LiteralPath $SourceFull) {
-        throw "Source already exists: '$($Entry.source)'. Refusing to overwrite it."
+        throw (New-DevKitExitException -ExitCode 4 -Message "Source already exists: '$($Entry.source)'. Refusing to overwrite it.")
     }
 
     if ($IsDirectory) {

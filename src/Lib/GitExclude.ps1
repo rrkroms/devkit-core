@@ -205,7 +205,7 @@ function Assert-DevKitPathNotTracked {
     }
     $RelativePath = (Get-DevKitRelativePath -RootPath $TopLevel -Path $Path) -replace '\\', '/'
     if (Test-DevKitGitTracked -RepositoryPath $TopLevel -RelativePath $RelativePath) {
-        throw "Refusing to replace tracked path '$Path'. Remove it from Git first, for example with 'git rm --cached -- $RelativePath'."
+        throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to replace tracked path '$Path'. Remove it from Git first, for example with 'git rm --cached -- $RelativePath'.")
     }
 }
 

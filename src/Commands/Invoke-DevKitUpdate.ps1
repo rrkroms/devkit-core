@@ -54,7 +54,7 @@ function Invoke-DevKitUpdate {
         }
     }
     if ($Comparison -lt 0 -and -not $Force) {
-        throw "The update source is $SourceVersion, older than the portable engine $CurrentVersion. Rerun with -Force to downgrade."
+        throw (New-DevKitExitException -ExitCode 4 -Message "The update source is $SourceVersion, older than the portable engine $CurrentVersion. Rerun with -Force to downgrade.")
     }
 
     if (Test-Path -LiteralPath $NewRoot) {

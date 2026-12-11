@@ -248,11 +248,20 @@ raw `git`, `-C`, `--git-dir` or a changed environment. Common reasons:
 If the operation is legitimate, create a sanitized capability report and send it
 to the `devkit-core` maintainer after the user agrees.
 
+## A command refused a safety or policy rule
+
+Exit code `4` outside the Git gateway means DevKit refused to overwrite,
+delete or collect something it does not own. The message names the rule. Fix
+the state instead of forcing the command: untrack the path, commit the
+collected copy, or remove the conflicting link. `-Force` only bypasses the
+limits the message names.
+
 ## Exit code 5
 
-Code `5` is reserved for a missing runtime dependency. The full mapping is not
-yet applied everywhere; commands that cannot find a dependency but do not map it
-to `5` exit with `1`. Read the message rather than relying on the code.
+Code `5` means a runtime dependency is missing. Commands that require Git exit
+`5` when Git is not on `PATH`. Install the dependency and rerun the command.
+Usage, config and environment errors exit `1`, and their message names the
+fix.
 
 ## Reports do not contain enough detail
 

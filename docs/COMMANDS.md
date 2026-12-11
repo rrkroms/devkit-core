@@ -399,9 +399,11 @@ command.
 | other | Git passthrough for `devkit git` |
 
 `validate` always uses `2` for a validation failure. Commands that require
-Git exit `5` when Git is not installed (missing runtime dependency), and a
-`report send` without `-Approve` exits `3`. The Git gateway passes through
-the Git exit code for any other result.
+Git exit `5` when Git is not installed (missing runtime dependency). A missing
+approval exits `3` (`report send` and private `prune`/`restore`), and a safety
+or policy refusal exits `4` (private-data rules, tracked-path and `-Force`
+guards, mandatory-skill removal). Usage, config and environment errors remain
+`1`. The Git gateway passes through the Git exit code for any other result.
 
 ## Typical workflow
 

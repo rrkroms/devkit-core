@@ -392,7 +392,7 @@ function Send-DevKitProjectReport {
     }
 
     if (-not $Approve) {
-        throw "Sending a report is a separate decision. Rerun with -Approve to send this report to $($Resolved.Resolved)."
+        throw (New-DevKitExitException -ExitCode 3 -Message "Sending a report is a separate decision. Rerun with -Approve to send this report to $($Resolved.Resolved).")
     }
 
     if ($Resolved.Kind -eq 'url') {
@@ -470,7 +470,7 @@ function Send-DevKitProjectReport {
                 Submitted  = $true
             }
         }
-        throw "A different report already exists at '$Destination'. Refusing to overwrite it."
+        throw (New-DevKitExitException -ExitCode 4 -Message "A different report already exists at '$Destination'. Refusing to overwrite it.")
     }
 
     Copy-Item -LiteralPath $Report.Path -Destination $Destination

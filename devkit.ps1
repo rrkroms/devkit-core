@@ -440,22 +440,11 @@ try {
                     if ([string]::IsNullOrWhiteSpace($ReportPath)) {
                         throw 'Pass -ReportPath with the local report to send.'
                     }
-                    try {
-                        $SendResult = Send-DevKitProjectReport `
-                            -ProjectRoot $ProjectRoot `
-                            -ReportPath $ReportPath `
-                            -Target $SendTarget `
-                            -Approve:$Approve
-                    }
-                    catch {
-                        if ($_.Exception.Message -match 'separate decision') {
-                            Write-Host ("FAIL {0}" -f $_.Exception.Message) -ForegroundColor Red
-                            Write-Host 'APPROVAL REQUIRED : report send requires -Approve.' -ForegroundColor Yellow
-                            Write-Host 'Rerun the same command with -Approve to send this report.' -ForegroundColor Yellow
-                            exit 3
-                        }
-                        throw
-                    }
+                    $SendResult = Send-DevKitProjectReport `
+                        -ProjectRoot $ProjectRoot `
+                        -ReportPath $ReportPath `
+                        -Target $SendTarget `
+                        -Approve:$Approve
                     if ($SendResult.Target -eq 'local') {
                         Write-Host "Sent: $($SendResult.Destination)"
                         Write-Host "SHA-256: $($SendResult.Sha256)"
@@ -486,5 +475,5 @@ try {
 }
 catch {
     Write-Host ("FAIL {0}" -f $_.Exception.Message) -ForegroundColor Red
-    exit 1
+    exit (Get-DevKitErrorExitCode -ErrorRecord $_)
 }
