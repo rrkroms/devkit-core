@@ -18,10 +18,19 @@
 
 ## Verification
 
-Run the disposable integration suite:
+Run the suite that matches the change while iterating:
 
 ```powershell
-.\tests\Test-DevKitCore.ps1
+.\tests\Test-DevKitCore.ps1 -Suite Static
+```
+
+`Static` checks CLI help, agent templates, documentation and examples. The
+integration suites are `Package`, `Core`, `Schema`, `Git`, `Private`, `Reports`,
+`Folders` and `Workspace`; `Workspace` includes `Core`. Run everything before a
+commit or release:
+
+```powershell
+.\tests\Test-DevKitCore.ps1 -Suite All
 ```
 
 The suite covers plain folders, Git repositories, multi-repository workspaces,
@@ -29,4 +38,5 @@ superprojects, private data, force replacement, backups, invalid input, the
 project DevKit repository, the scoped Git gateway, policy denials, sanitized
 reports, skill installation, portable update and the package build. It creates
 its fixtures under the system temporary directory and removes them afterwards.
-Use `-KeepTestWorkspace` to inspect the fixtures.
+Use `-KeepTestWorkspace` to inspect the fixtures. See `tests/README.md` for the
+suite table.

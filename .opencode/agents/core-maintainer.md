@@ -149,18 +149,23 @@ and ask the developer before using it.
    working tree matches it.
 3. Reproduce the problem in a disposable fixture under the system temporary
    directory. Never reproduce against a live project or a real user workspace.
-4. Add a regression test to `tests/Test-DevKitCore.ps1` that fails for the
-   reported reason before the fix.
+4. Add a regression test to the matching suite under `tests/cases/` that fails
+   for the reported reason before the fix.
 5. Fix the smallest layer that owns the behaviour: policy, gateway, config,
    generator, command or template.
-6. Run both test suites:
+6. Run the affected suite while iterating, then the full suite once before you
+   present the result:
 
    ```powershell
-   pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1
-   powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1
+   pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1 -Suite Static
+   pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1 -Suite All
    ```
 
-7. Present the diff, the failing test, the fix and the two test results to the
+   Use `Static` for help, agent-template, documentation or example changes.
+   Add a Windows PowerShell run only when the change touches PowerShell
+   compatibility or before a release. Do not repeat the full suite after every
+   edit.
+7. Present the diff, the failing test, the fix and the test results to the
    developer. Do not commit, tag, push, publish, rewrite history or update a
    system runtime without explicit approval.
 

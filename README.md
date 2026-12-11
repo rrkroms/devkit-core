@@ -187,13 +187,16 @@ devkit-core/
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File src\Core\Build-Package.ps1
-pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1 -Suite Static
+pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1 -Suite All
 ```
 
-The test suite builds the real `.rms`, extracts it, sets
-`DEVKIT_RUNTIME_ROOT`, and runs the extracted runtime. It uses temporary
-fixtures and local bare Git repositories and makes no network calls.
+Use the suite that matches the change while iterating; `Static` covers help,
+agent templates, docs and examples. Run `All` before a commit or release. The
+test suite builds the real `.rms`, extracts it, sets `DEVKIT_RUNTIME_ROOT`, and
+runs the extracted runtime. It uses temporary fixtures and local bare Git
+repositories and makes no network calls. See `tests/README.md` for the suite
+table.
 
 ## Safety
 

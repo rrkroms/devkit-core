@@ -51,6 +51,10 @@
   remain `1`.
 - Updated all documentation and examples for the runtime package, schema 2,
   engine modes, skills, private move-and-link and default reports.
+- Split the test suite into selectable `Static`, `Package`, `Core`, `Schema`,
+  `Git`, `Private`, `Reports`, `Folders` and `Workspace` suites. `Static`
+  covers help, agent templates, documentation and examples; `All` remains the
+  default and runs every suite.
 
 ## 0.3.0
 
