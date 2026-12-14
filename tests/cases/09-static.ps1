@@ -41,19 +41,21 @@
     Write-Check -Condition ($DocText.Contains('skills/lock.json')) -Message 'docs document the skill lock'
     Write-Check -Condition ($DocText.Contains('entry-folder')) -Message 'docs describe the private entry-folder link'
     Write-Check -Condition ($DocText.Contains('Exit codes')) -Message 'docs contain the exit-code table'
-    Write-Check -Condition ($DocText.Contains('.devkit/generated/agent-context')) -Message 'docs document generated task context'
+    Write-Check -Condition ($DocText.Contains('.devkit/generated/agents')) -Message 'docs document generated task context'
     Write-Check -Condition ($DocText.Contains('Always-loaded context')) -Message 'docs explain the always-loaded context boundary'
 
     $AgentTemplatePaths = @(
         (Join-Path $DevKitRoot 'templates/AGENTS.core.md'),
-        (Join-Path $DevKitRoot 'templates/agents/project-devkit.md'),
-        (Join-Path $DevKitRoot 'templates/openclaude/agents/project-devkit.md')
+        (Join-Path $DevKitRoot 'templates/agents/project-devkit/AGENT.md'),
+        (Join-Path $DevKitRoot 'templates/agents/project-devkit/AGENT.openclaude.md')
     )
     foreach ($AgentTemplatePath in $AgentTemplatePaths) {
         Assert-Path -Path $AgentTemplatePath -Label "agent template $([System.IO.Path]::GetFileName($AgentTemplatePath))"
     }
-    $ContextTemplateRoot = Join-Path $DevKitRoot 'templates/agent-context/project-devkit'
-    $ContextTemplatePaths = @(Get-ChildItem -LiteralPath $ContextTemplateRoot -File -Filter '*.md' | Sort-Object Name | ForEach-Object { $_.FullName })
+    $ContextTemplateRoot = Join-Path $DevKitRoot 'templates/agents/project-devkit'
+    $ContextTemplatePaths = @(Get-ChildItem -LiteralPath $ContextTemplateRoot -File -Filter '*.md' |
+            Where-Object { $_.Name -notin @('AGENT.md', 'AGENT.openclaude.md') } |
+            Sort-Object Name | ForEach-Object { $_.FullName })
     foreach ($ContextName in @('git.md', 'private-data.md', 'reports.md', 'setup.md')) {
         Assert-Path -Path (Join-Path $ContextTemplateRoot $ContextName) -Label "agent context template $ContextName"
     }
@@ -65,19 +67,21 @@
     $CoreTemplatePath = Join-Path $DevKitRoot 'templates/AGENTS.core.md'
     $CoreTemplateText = [System.IO.File]::ReadAllText($CoreTemplatePath)
     Write-Check -Condition ($CoreTemplateText.Contains('## Agent context rule')) -Message 'core template states the agent context rule'
-    Write-Check -Condition ($CoreTemplateText.Contains('.devkit/generated/agent-context/<agent>/<topic>.md')) -Message 'core template points procedures at generated task context'
+    Write-Check -Condition ($CoreTemplateText.Contains('.devkit/generated/agents/<agent>/<topic>.md')) -Message 'core template points procedures at generated task context'
+    Write-Check -Condition (-not $CoreTemplateText.Contains('templates/agents/')) -Message 'core template keeps source template paths out of always-loaded context'
     Write-Check -Condition ($CoreTemplateText.Contains('devkit help')) -Message 'core template points commands at devkit help'
     Write-Check -Condition ($CoreTemplateText.Length -le 9000) -Message "core template stays within the 9000-character budget ($($CoreTemplateText.Length))"
     foreach ($AgentTemplatePath in @(
-            (Join-Path $DevKitRoot 'templates/agents/project-devkit.md'),
-            (Join-Path $DevKitRoot 'templates/openclaude/agents/project-devkit.md'))) {
+            (Join-Path $DevKitRoot 'templates/agents/project-devkit/AGENT.md'),
+            (Join-Path $DevKitRoot 'templates/agents/project-devkit/AGENT.openclaude.md'))) {
         $Prompt = [System.IO.File]::ReadAllText($AgentTemplatePath)
-        $PromptLabel = [System.IO.Path]::GetFileName((Split-Path -Parent $AgentTemplatePath)) + '/' + [System.IO.Path]::GetFileName($AgentTemplatePath)
+        $PromptLabel = (Split-Path -Leaf (Split-Path -Parent $AgentTemplatePath)) + '/' + [System.IO.Path]::GetFileName($AgentTemplatePath)
         Write-Check -Condition ($Prompt.Length -le 6000) -Message "$PromptLabel stays within the 6000-character budget ($($Prompt.Length))"
         foreach ($ContextName in @('git.md', 'private-data.md', 'reports.md', 'setup.md')) {
-            $Route = ".devkit/generated/agent-context/project-devkit/$ContextName"
+            $Route = ".devkit/generated/agents/project-devkit/$ContextName"
             Write-Check -Condition ($Prompt.Contains($Route)) -Message "$PromptLabel routes to $ContextName"
         }
+        Write-Check -Condition (-not $Prompt.Contains('generated/agent-context')) -Message "$PromptLabel has no legacy generated context path"
         Write-Check -Condition (-not ($Prompt -match '-PrivateAction (collect|prune|restore|verify)')) -Message "$PromptLabel keeps private procedures in context"
         Write-Check -Condition (-not $Prompt.Contains('gh issue create')) -Message "$PromptLabel keeps report procedures in context"
     }
@@ -85,6 +89,9 @@
         $ContextLength = [System.IO.File]::ReadAllText($ContextTemplatePath).Length
         Write-Check -Condition ($ContextLength -le 3500) -Message "context template $([System.IO.Path]::GetFileName($ContextTemplatePath)) stays within the 3500-character budget ($ContextLength)"
     }
+    Assert-NoPath -Path (Join-Path $DevKitRoot 'templates/agent-context') -Label 'removed agent context template root'
+    Assert-NoPath -Path (Join-Path $DevKitRoot 'templates/openclaude/agents') -Label 'removed OpenClaude agent template root'
+    Assert-NoPath -Path (Join-Path $DevKitRoot 'templates/agents/project-devkit.md') -Label 'removed loose agent definition'
     Write-Check -Condition ($AgentText.Contains('devkit git -Path')) -Message 'agent templates use the devkit git command'
     Write-Check -Condition ($AgentText.Contains('DEVKIT_RUNTIME_ROOT')) -Message 'agent templates explain the runtime fallback'
     Write-Check -Condition ($AgentText.Contains('roms install devkit')) -Message 'agent templates document the system update'

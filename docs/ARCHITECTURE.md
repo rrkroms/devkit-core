@@ -50,8 +50,7 @@ devkit-core/
 │   ├── project/            # Profile and context starters
 │   ├── opencode/           # OpenCode base config
 │   ├── openclaude/         # OpenClaude base config and routing example
-│   ├── agents/             # Engine agent definitions
-│   ├── agent-context/      # On-demand task context per engine agent
+│   ├── agents/             # Canonical agent folders: definitions and task context
 │   └── skills/catalog.json # Pinned skill catalogue
 ├── examples/               # Example configs
 ├── docs/                   # User documentation
@@ -133,10 +132,12 @@ edits the config first.
 6. Write `.devkit/generated/AGENTS.md` from the core template and project
    profile.
 7. Write `.devkit/generated/WORKSPACE_CONTEXT.md` from the project context.
-8. Clear and rewrite `.devkit/generated/agent-context/` from the engine task
-   context templates.
+8. Clear and rewrite `.devkit/generated/agents/` from the canonical
+   `templates/agents/<agent>/` folders, including generated task context, and
+   remove the legacy `.devkit/generated/agent-context/` tree.
 9. Write `.devkit/generated/opencode/` and, when enabled,
-   `.devkit/generated/openclaude/`.
+   `.devkit/generated/openclaude/`; each tool links the definition variant it
+   consumes.
 10. Link the generated files and directories into the workspace root.
 11. Verify configured repositories and link each repository profile as
     `AGENTS.md`.
@@ -192,8 +193,11 @@ validation failure exits with `2`.
 │   ├── AGENTS.md
 │   ├── WORKSPACE_CONTEXT.md
 │   ├── secrets.example.env
-│   ├── agent-context/
-│   │   └── project-devkit/
+│   ├── agents/
+│   │   └── <agent>/
+│   │       ├── AGENT.md
+│   │       ├── AGENT.openclaude.md
+│   │       └── <topic>.md
 │   ├── opencode/
 │   └── openclaude/
 ├── engine/                 # ignored portable engine
@@ -213,10 +217,10 @@ the project-authored `.devkit/profile/skills/` trees. The engine's
 
 Always-loaded context is the generated `AGENTS.md` and the selected agent
 definition. Longer task procedures live one file per task area under
-`.devkit/generated/agent-context/<agent>/`. `project-devkit` routes to
-`git.md`, `private-data.md`, `reports.md` and `setup.md` and reads only the file
-for the current task. `setup` clears and rewrites this tree, and `validate`
-rejects a missing or stale file.
+`.devkit/generated/agents/<agent>/`. `project-devkit` routes to `git.md`,
+`private-data.md`, `reports.md` and `setup.md` and reads only the file for the
+current task. `setup` clears and rewrites this tree, and `validate` rejects a
+missing or stale file.
 
 ## Project DevKit Git gateway
 
@@ -406,9 +410,11 @@ code for any other result.
 ## Extensibility
 
 - Add project agents in `.devkit/profile/agents/*.md`. They are linked into the
-  generated OpenCode and OpenClaude agents directories.
-- Add engine task context in `templates/agent-context/<agent>/<topic>.md`, route
-  it from the agent definition, and keep the always-loaded prompt lean.
+  generated OpenCode agents directory.
+- Add engine agents in `templates/agents/<agent>/`: `AGENT.md` for OpenCode,
+  `AGENT.openclaude.md` for OpenClaude, and one task-context file per task area.
+  Route the context from the agent definition and keep the always-loaded prompt
+  lean.
 - Add project skills in `.devkit/profile/skills/<id>/`. They are linked into the
   generated skills directories.
 - Add repository profiles in `.devkit/profile/repos/<id>/AGENTS.md`.

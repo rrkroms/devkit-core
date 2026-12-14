@@ -165,13 +165,13 @@ function New-DevKitGeneratedContext {
     return $TargetPath
 }
 
-function Get-DevKitAgentContextRoot {
+function Get-DevKitGeneratedAgentsRoot {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot
     )
 
-    return Join-Path (Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot) 'agent-context'
+    return Join-Path (Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot) 'agents'
 }
 
 function Get-DevKitAgentContextContent {
@@ -191,7 +191,7 @@ function Get-DevKitAgentContextContent {
     return $Header + $Body
 }
 
-function New-DevKitGeneratedAgentContext {
+function New-DevKitGeneratedAgentFolders {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
@@ -199,10 +199,10 @@ function New-DevKitGeneratedAgentContext {
         [Parameter(Mandatory = $true)]$Config
     )
 
-    $TargetRoot = Get-DevKitAgentContextRoot -ProjectRoot $ProjectRoot
+    $TargetRoot = Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot
     Clear-DevKitGeneratedDirectory -Path $TargetRoot
 
-    $SourceRoot = Join-Path $EngineRoot 'templates/agent-context'
+    $SourceRoot = Join-Path $EngineRoot 'templates/agents'
     if (-not (Test-Path -LiteralPath $SourceRoot -PathType Container)) {
         return $TargetRoot
     }
@@ -216,18 +216,49 @@ function New-DevKitGeneratedAgentContext {
         New-Item -ItemType Directory -Path $TargetDirectory -Force | Out-Null
 
         foreach ($File in @(Get-ChildItem -LiteralPath $AgentDirectory.FullName -File | Sort-Object Name)) {
-            $RelativeTemplate = 'templates/agent-context/{0}/{1}' -f $AgentDirectory.Name, $File.Name
+            $TargetPath = Join-Path $TargetDirectory $File.Name
+            if ($File.Name -in @('AGENT.md', 'AGENT.openclaude.md')) {
+                Copy-Item -LiteralPath $File.FullName -Destination $TargetPath -Force
+                continue
+            }
+
+            $RelativeTemplate = 'templates/agents/{0}/{1}' -f $AgentDirectory.Name, $File.Name
             $Body = [System.IO.File]::ReadAllText($File.FullName)
             $Content = Get-DevKitAgentContextContent `
                 -ProjectId $ProjectId `
                 -Version $Version `
                 -RelativeTemplate $RelativeTemplate `
                 -Body $Body
-            Write-DevKitTextFile -Path (Join-Path $TargetDirectory $File.Name) -Content $Content
+            Write-DevKitTextFile -Path $TargetPath -Content $Content
         }
     }
 
     return $TargetRoot
+}
+
+function Add-DevKitGeneratedAgentDefinitionLinks {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceRoot,
+        [Parameter(Mandatory = $true)][string]$TargetDirectory,
+        [Parameter(Mandatory = $true)][ValidateSet('AGENT.md', 'AGENT.openclaude.md')][string]$DefinitionName
+    )
+
+    if (-not (Test-Path -LiteralPath $TargetDirectory -PathType Container)) {
+        New-Item -ItemType Directory -Path $TargetDirectory -Force | Out-Null
+    }
+    if (-not (Test-Path -LiteralPath $SourceRoot -PathType Container)) {
+        return
+    }
+
+    foreach ($AgentDirectory in @(Get-ChildItem -LiteralPath $SourceRoot -Directory | Sort-Object Name)) {
+        $DefinitionPath = Join-Path $AgentDirectory.FullName $DefinitionName
+        if (-not (Test-Path -LiteralPath $DefinitionPath -PathType Leaf)) {
+            continue
+        }
+        $TargetPath = Join-Path $TargetDirectory ($AgentDirectory.Name + '.md')
+        Set-DevKitLink -LinkPath $TargetPath -TargetPath $DefinitionPath -Kind File -AllowCopy -Force | Out-Null
+    }
 }
 
 function Get-DevKitPrivatePermissionRules {
@@ -380,7 +411,10 @@ function New-DevKitGeneratedOpenCode {
 
     $AgentsTarget = Join-Path $OpenCodeRoot 'agents'
     New-Item -ItemType Directory -Path $AgentsTarget -Force | Out-Null
-    Add-DevKitLinkedTemplateItems -SourceDirectory (Join-Path $EngineRoot 'templates/agents') -TargetDirectory $AgentsTarget -Kind File
+    Add-DevKitGeneratedAgentDefinitionLinks `
+        -SourceRoot (Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot) `
+        -TargetDirectory $AgentsTarget `
+        -DefinitionName 'AGENT.md'
     Add-DevKitLinkedTemplateItems -SourceDirectory (Join-Path $ProjectRoot '.devkit/profile/agents') -TargetDirectory $AgentsTarget -Kind File
 
     $SkillsTarget = Join-Path $OpenCodeRoot 'skills'
@@ -404,7 +438,10 @@ function New-DevKitGeneratedOpenClaude {
 
     $AgentsTarget = Join-Path $OpenClaudeRoot 'agents'
     New-Item -ItemType Directory -Path $AgentsTarget -Force | Out-Null
-    Add-DevKitLinkedTemplateItems -SourceDirectory (Join-Path $EngineRoot 'templates/openclaude/agents') -TargetDirectory $AgentsTarget -Kind File
+    Add-DevKitGeneratedAgentDefinitionLinks `
+        -SourceRoot (Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot) `
+        -TargetDirectory $AgentsTarget `
+        -DefinitionName 'AGENT.openclaude.md'
 
     $SkillsTarget = Join-Path $OpenClaudeRoot 'skills'
     New-Item -ItemType Directory -Path $SkillsTarget -Force | Out-Null

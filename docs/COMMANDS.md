@@ -86,8 +86,10 @@ Generated output:
 ├── AGENTS.md
 ├── WORKSPACE_CONTEXT.md        (when the context file exists)
 ├── secrets.example.env         (when secrets are configured)
-├── agent-context/
+├── agents/
 │   └── project-devkit/
+│       ├── AGENT.md
+│       ├── AGENT.openclaude.md
 │       ├── git.md
 │       ├── private-data.md
 │       ├── reports.md
@@ -102,15 +104,18 @@ Generated output:
     └── settings.routing.example.json
 ```
 
-The OpenCode config selects `project-devkit` as `default_agent`. Both tool
-directories contain the engine agents plus project agents from
-`.devkit/profile/agents/`. Both skills directories link the installed
+The OpenCode config selects `project-devkit` as `default_agent`. The OpenCode
+directory contains the engine OpenCode definitions plus project agents from
+`.devkit/profile/agents/`; the OpenClaude directory uses only the engine
+`AGENT.openclaude.md` definitions. Both skills directories link the installed
 `.devkit/skills/<id>/` trees and project-authored skills from
 `.devkit/profile/skills/`.
 
-`agent-context` holds on-demand task procedures. The always-loaded agent
-definition routes to each file; it does not contain the full procedure. `setup`
-clears and rewrites the tree, and `validate` rejects a missing or stale file.
+`agents/` holds the generated definition variants and on-demand task
+procedures. The always-loaded agent definition routes to each context file; it
+does not contain the full procedure. `setup` clears and rewrites the tree and
+removes the legacy `agent-context/` tree, and `validate` rejects a missing or
+stale file.
 
 Workspace links:
 

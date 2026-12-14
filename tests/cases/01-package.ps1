@@ -64,12 +64,16 @@
     $VendoredSkillDirectories = @(Get-ChildItem -LiteralPath (Join-Path $script:RuntimeRoot 'templates/skills') -Directory -Force)
     Write-Check -Condition ($VendoredSkillDirectories.Count -eq 0) -Message 'package contains no vendored skill directories'
 
-    $PackagedContextRoot = Join-Path $script:RuntimeRoot 'templates/agent-context/project-devkit'
+    $PackagedAgentRoot = Join-Path $script:RuntimeRoot 'templates/agents/project-devkit'
+    Assert-Path -Path (Join-Path $PackagedAgentRoot 'AGENT.md') -Label 'packaged project-devkit OpenCode definition'
+    Assert-Path -Path (Join-Path $PackagedAgentRoot 'AGENT.openclaude.md') -Label 'packaged project-devkit OpenClaude definition'
     foreach ($ContextName in @('git.md', 'private-data.md', 'reports.md', 'setup.md')) {
-        Assert-Path -Path (Join-Path $PackagedContextRoot $ContextName) -Label "packaged agent context $ContextName"
+        Assert-Path -Path (Join-Path $PackagedAgentRoot $ContextName) -Label "packaged agent context $ContextName"
     }
-    $PackagedContextEntries = @($ZipEntries | Where-Object { $_ -like 'templates/agent-context/project-devkit/*.md' })
-    Write-Check -Condition ($PackagedContextEntries.Count -eq 4) -Message 'package carries every project-devkit context file'
+    $PackagedAgentEntries = @($ZipEntries | Where-Object { $_ -like 'templates/agents/project-devkit/*.md' })
+    Write-Check -Condition ($PackagedAgentEntries.Count -eq 6) -Message 'package carries every project-devkit definition and context file'
+    Write-Check -Condition (@($ZipEntries | Where-Object { $_ -like 'templates/agent-context/*' }).Count -eq 0) -Message 'package excludes the removed agent context root'
+    Write-Check -Condition (@($ZipEntries | Where-Object { $_ -like 'templates/openclaude/agents/*' }).Count -eq 0) -Message 'package excludes the removed OpenClaude agent root'
 
     $CommandPath = Join-Path $script:RuntimeRoot 'devkit.cmd'
     $CommandOutput = & $env:ComSpec /d /c "`"$CommandPath`" version" 2>&1

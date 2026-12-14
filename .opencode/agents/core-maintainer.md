@@ -174,9 +174,11 @@ and ask the developer before using it.
 The context split is mandatory. Always-loaded agent context stays lean.
 
 - Universal rules live in `templates/AGENTS.core.md`.
-- Permissions and a task router live in `templates/agents/project-devkit.md`.
-- Task procedures live in `templates/agent-context/<agent>/<topic>.md` and are
-  generated to `.devkit/generated/agent-context/project-devkit/`.
+- Permissions and a task router live in
+  `templates/agents/project-devkit/AGENT.md`; the OpenClaude variant is
+  `AGENT.openclaude.md` beside it.
+- Task procedures live in `templates/agents/<agent>/<topic>.md` and are
+  generated to `.devkit/generated/agents/project-devkit/`.
 - Route every context file from the agent definition.
 - Never embed command lists, step-by-step procedures, repository history or
   product facts in an always-loaded prompt.

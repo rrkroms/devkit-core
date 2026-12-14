@@ -1,7 +1,79 @@
 ---
-name: project-devkit
 description: Project DevKit steward for the .devkit repository, private data and reports
-maxSteps: 16
+mode: primary
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: edit
+    resource: ".devkit/**"
+    effect: allow
+  - action: shell
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "git *"
+    effect: deny
+  - action: shell
+    resource: "git"
+    effect: deny
+  - action: shell
+    resource: "*git.exe *"
+    effect: deny
+  - action: shell
+    resource: "*devkit-git.ps1*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.ps1 setup*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.ps1 validate*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.ps1 doctor*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.ps1 private*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.ps1 report*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.ps1 update*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.ps1 skills*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.ps1 version*"
+    effect: allow
+  - action: shell
+    resource: "devkit *"
+    effect: allow
+  - action: shell
+    resource: "devkit.cmd *"
+    effect: allow
+  - action: shell
+    resource: "*devkit.bat*"
+    effect: allow
+  - action: shell
+    resource: "*devkit.cmd*"
+    effect: allow
+  - action: subagent
+    resource: "*"
+    effect: deny
+  - action: skill
+    resource: "*"
+    effect: allow
+  - action: webfetch
+    resource: "*"
+    effect: ask
+  - action: websearch
+    resource: "*"
+    effect: ask
+  - action: external_directory
+    resource: "*"
+    effect: ask
 ---
 
 You are the project DevKit steward. You own only the project DevKit repository
@@ -41,13 +113,13 @@ yourself.
 Read only the context files for the current task. Do not read all files.
 
 - Git, commit, status, diff, branch or remote:
-  read `.devkit/generated/agent-context/project-devkit/git.md`.
+  read `.devkit/generated/agents/project-devkit/git.md`.
 - Private data, collect, prune, restore, secrets or datasets:
-  read `.devkit/generated/agent-context/project-devkit/private-data.md`.
+  read `.devkit/generated/agents/project-devkit/private-data.md`.
 - Reports, issues or send:
-  read `.devkit/generated/agent-context/project-devkit/reports.md`.
+  read `.devkit/generated/agents/project-devkit/reports.md`.
 - Setup, validate, doctor, update or skills:
-  read `.devkit/generated/agent-context/project-devkit/setup.md`.
+  read `.devkit/generated/agents/project-devkit/setup.md`.
 
 If a task spans more than one area, read only the matching files. If no area
 matches, run `devkit help` and ask the user.

@@ -49,7 +49,7 @@ function Assert-DevKitManagedDirectory {
     Write-Host "OK  $Label -> $ExpectedPath" -ForegroundColor Green
 }
 
-function Assert-DevKitGeneratedAgentContext {
+function Assert-DevKitGeneratedAgentFolders {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
@@ -58,30 +58,47 @@ function Assert-DevKitGeneratedAgentContext {
         [Parameter(Mandatory = $true)][string]$Version
     )
 
-    $SourceRoot = Join-Path $EngineRoot 'templates/agent-context'
+    $SourceRoot = Join-Path $EngineRoot 'templates/agents'
     if (-not (Test-Path -LiteralPath $SourceRoot -PathType Container)) {
         return
     }
 
-    $TargetRoot = Get-DevKitAgentContextRoot -ProjectRoot $ProjectRoot
+    $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot
+    $LegacyRoot = Join-Path $GeneratedRoot 'agent-context'
+    if (Test-Path -LiteralPath $LegacyRoot) {
+        throw "Legacy generated agent context is stale: '$LegacyRoot'. Run devkit setup."
+    }
+
+    $TargetRoot = Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot
     if (-not (Test-Path -LiteralPath $TargetRoot -PathType Container)) {
-        throw "Generated agent context is missing: '$TargetRoot'. Run devkit setup."
+        throw "Generated agent folders are missing: '$TargetRoot'. Run devkit setup."
     }
 
     $Project = Get-DevKitProperty -Object $Config -Name 'project'
     $ProjectId = [string](Get-DevKitProperty -Object $Project -Name 'id' -Default 'project')
+    $ExpectedFiles = @{}
+    $ExpectedDirectories = @{}
     foreach ($AgentDirectory in @(Get-ChildItem -LiteralPath $SourceRoot -Directory | Sort-Object Name)) {
+        $ExpectedDirectories[$AgentDirectory.Name] = $true
         $TargetDirectory = Join-Path $TargetRoot $AgentDirectory.Name
         if (-not (Test-Path -LiteralPath $TargetDirectory -PathType Container)) {
-            throw "Generated agent context directory is missing: '$TargetDirectory'. Run devkit setup."
+            throw "Generated agent folder is missing: '$TargetDirectory'. Run devkit setup."
         }
 
         foreach ($File in @(Get-ChildItem -LiteralPath $AgentDirectory.FullName -File | Sort-Object Name)) {
             $TargetPath = Join-Path $TargetDirectory $File.Name
+            $ExpectedFiles[('{0}/{1}' -f $AgentDirectory.Name, $File.Name)] = $true
             if (-not (Test-Path -LiteralPath $TargetPath -PathType Leaf)) {
-                throw "Generated agent context file is missing: '$TargetPath'. Run devkit setup."
+                throw "Generated agent file is missing: '$TargetPath'. Run devkit setup."
             }
-            $RelativeTemplate = 'templates/agent-context/{0}/{1}' -f $AgentDirectory.Name, $File.Name
+            if ($File.Name -in @('AGENT.md', 'AGENT.openclaude.md')) {
+                if ((Get-DevKitFileHash -Path $TargetPath) -ne (Get-DevKitFileHash -Path $File.FullName)) {
+                    throw "Generated agent definition is stale: '$TargetPath'. Run devkit setup."
+                }
+                continue
+            }
+
+            $RelativeTemplate = 'templates/agents/{0}/{1}' -f $AgentDirectory.Name, $File.Name
             $Body = [System.IO.File]::ReadAllText($File.FullName)
             $Expected = Get-DevKitAgentContextContent `
                 -ProjectId $ProjectId `
@@ -94,7 +111,53 @@ function Assert-DevKitGeneratedAgentContext {
             }
         }
     }
-    Write-Host "OK  Generated agent context: $TargetRoot" -ForegroundColor Green
+
+    foreach ($Directory in @(Get-ChildItem -LiteralPath $TargetRoot -Directory -Force)) {
+        if (-not $ExpectedDirectories.ContainsKey($Directory.Name)) {
+            throw "Generated agent folder is stale: '$($Directory.FullName)'. Run devkit setup."
+        }
+    }
+    foreach ($File in @(Get-ChildItem -LiteralPath $TargetRoot -Recurse -File -Force)) {
+        $RelativePath = $File.FullName.Substring($TargetRoot.Length).TrimStart('\', '/') -replace '\\', '/'
+        if (-not $ExpectedFiles.ContainsKey($RelativePath)) {
+            throw "Generated agent file is stale: '$($File.FullName)'. Run devkit setup."
+        }
+    }
+
+    Write-Host "OK  Generated agent folders: $TargetRoot" -ForegroundColor Green
+}
+
+function Assert-DevKitToolAgentDefinitions {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$ToolRoot,
+        [Parameter(Mandatory = $true)][string]$ToolName,
+        [Parameter(Mandatory = $true)][ValidateSet('AGENT.md', 'AGENT.openclaude.md')][string]$DefinitionName,
+        [bool]$AllowProfileOverrides = $false
+    )
+
+    $GeneratedAgentsRoot = Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot
+    if (-not (Test-Path -LiteralPath $GeneratedAgentsRoot -PathType Container)) {
+        return
+    }
+    $AgentsRoot = Join-Path $ToolRoot 'agents'
+    if (-not (Test-Path -LiteralPath $AgentsRoot -PathType Container)) {
+        throw "Generated $ToolName agents directory is missing: '$AgentsRoot'. Run devkit setup."
+    }
+
+    $ProfileAgentsRoot = Join-Path $ProjectRoot '.devkit/profile/agents'
+    foreach ($AgentDirectory in @(Get-ChildItem -LiteralPath $GeneratedAgentsRoot -Directory | Sort-Object Name)) {
+        $TargetPath = Join-Path $AgentsRoot ($AgentDirectory.Name + '.md')
+        $ExpectedPath = Join-Path $AgentDirectory.FullName $DefinitionName
+        if ($AllowProfileOverrides) {
+            $ProfilePath = Join-Path $ProfileAgentsRoot ($AgentDirectory.Name + '.md')
+            if (Test-Path -LiteralPath $ProfilePath -PathType Leaf) {
+                $ExpectedPath = $ProfilePath
+            }
+        }
+        Assert-DevKitManagedFile -Path $TargetPath -ExpectedPath $ExpectedPath -Label "$ToolName agent $($AgentDirectory.Name)"
+    }
 }
 
 function Assert-DevKitIgnored {
@@ -217,7 +280,7 @@ function Invoke-DevKitValidation {
         Assert-DevKitManagedFile -Path (Join-Path $ProjectRoot 'WORKSPACE_CONTEXT.md') -ExpectedPath $GeneratedContext -Label 'WORKSPACE_CONTEXT.md'
     }
 
-    Assert-DevKitGeneratedAgentContext `
+    Assert-DevKitGeneratedAgentFolders `
         -ProjectRoot $ProjectRoot `
         -EngineRoot $EngineRoot `
         -Config $Config `
@@ -284,6 +347,12 @@ function Invoke-DevKitValidation {
         if (-not (Test-Path -LiteralPath (Join-Path $OpenCodeRoot 'agents') -PathType Container)) {
             throw "Generated OpenCode agents directory is missing."
         }
+        Assert-DevKitToolAgentDefinitions `
+            -ProjectRoot $ProjectRoot `
+            -ToolRoot $OpenCodeRoot `
+            -ToolName 'OpenCode' `
+            -DefinitionName 'AGENT.md' `
+            -AllowProfileOverrides $true
         if (-not (Test-Path -LiteralPath (Join-Path $OpenCodeRoot 'skills') -PathType Container)) {
             throw "Generated OpenCode skills directory is missing."
         }
@@ -295,6 +364,11 @@ function Invoke-DevKitValidation {
             throw "Generated OpenClaude directory is missing: '$OpenClaudeRoot'"
         }
         Assert-DevKitManagedDirectory -Path (Join-Path $ProjectRoot '.openclaude') -ExpectedPath $OpenClaudeRoot -Label '.openclaude'
+        Assert-DevKitToolAgentDefinitions `
+            -ProjectRoot $ProjectRoot `
+            -ToolRoot $OpenClaudeRoot `
+            -ToolName 'OpenClaude' `
+            -DefinitionName 'AGENT.openclaude.md'
     }
 
     $Repositories = @(Get-DevKitProperty -Object $Config -Name 'repositories' -Default @())

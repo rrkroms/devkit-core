@@ -356,6 +356,6 @@ project-authored skills. Do not add files directly under `.opencode/` or
 
 Always-loaded context is the generated `AGENTS.md` and the selected agent
 definition. `project-devkit` routes Git, private-data, report and setup work to
-`.devkit/generated/agent-context/project-devkit/` and reads only the file for
-the current task. The `Static` suite enforces the prompt size budget and router
+`.devkit/generated/agents/project-devkit/` and reads only the file for the
+current task. The `Static` suite enforces the prompt size budget and router
 completeness; see `docs/ARCHITECTURE.md`.

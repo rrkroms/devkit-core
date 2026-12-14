@@ -58,7 +58,11 @@ function Invoke-DevKitSetup {
 
     $GeneratedAgents = New-DevKitGeneratedAgents -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
     $GeneratedContext = New-DevKitGeneratedContext -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
-    $GeneratedAgentContext = New-DevKitGeneratedAgentContext -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+    $GeneratedAgentsRoot = New-DevKitGeneratedAgentFolders -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+    $LegacyAgentContextRoot = Join-Path $GeneratedRoot 'agent-context'
+    if (Test-Path -LiteralPath $LegacyAgentContextRoot) {
+        Remove-DevKitPath -Path $LegacyAgentContextRoot
+    }
     $GeneratedSecrets = New-DevKitGeneratedSecrets -ProjectRoot $ProjectRoot -Config $Config
 
     $OpenCodeRoot = $null
@@ -280,7 +284,7 @@ function Invoke-DevKitSetup {
     if ($GeneratedContext) {
         Write-Host "  Context:      $GeneratedContext"
     }
-    Write-Host "  Agent context: $GeneratedAgentContext"
+    Write-Host "  Agent folders: $GeneratedAgentsRoot"
     if ($OpenCodeRoot) {
         Write-Host "  OpenCode:     $OpenCodeRoot"
     }

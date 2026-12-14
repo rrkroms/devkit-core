@@ -50,8 +50,8 @@ with `devkit setup`; do not edit it directly.
   product facts in an always-loaded prompt. `devkit help` is the command
   reference.
 - Task procedures live in
-  `.devkit/generated/agent-context/<agent>/<topic>.md`, one file per task area.
-  Read only the files the current task needs.
+  `.devkit/generated/agents/<agent>/<topic>.md`, one file per task area. Read
+  only the files the current task needs.
 - Route every context file from its agent definition. Add a context file only
   together with its route, and update the file instead of growing the prompt.
 - Before committing an agent prompt, context template or template generator
@@ -73,7 +73,7 @@ with `devkit setup`; do not edit it directly.
   blocks a command, ask the user; never bypass it with an alias, full path,
   interpreter, `cmd /c`, `powershell -Command` or another tool.
 - For `.devkit` details, `project-devkit` loads only the task context under
-  `.devkit/generated/agent-context/project-devkit/`. Do not read those files for
+  `.devkit/generated/agents/project-devkit/`. Do not read those files for
   product work.
 
 ## Git discipline
