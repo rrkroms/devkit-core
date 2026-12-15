@@ -56,6 +56,15 @@
     Write-Check -Condition ($ZipEntries -contains 'devkit.cmd') -Message 'package contains the command wrapper'
     Write-Check -Condition (-not ($ZipEntries -contains 'README.md')) -Message 'package excludes the repository README'
 
+    $PackagedToolRegistryPath = Join-Path $script:RuntimeRoot 'templates/tools.json'
+    Assert-Path -Path $PackagedToolRegistryPath -Label 'packaged source tool registry'
+    $PackagedToolRegistry = Read-DevKitToolRegistry -EngineRoot $script:RuntimeRoot -Path $PackagedToolRegistryPath
+    Write-Check -Condition ($PackagedToolRegistry.schema -eq 1) -Message 'packaged tool registry uses schema 1'
+    Write-Check -Condition ($ZipEntries -contains 'templates/tools.json') -Message 'package carries templates/tools.json'
+    $TemplateReparsePoints = @(Get-ChildItem -LiteralPath (Join-Path $script:RuntimeRoot 'templates') -Recurse -Force |
+            Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint })
+    Write-Check -Condition ($TemplateReparsePoints.Count -eq 0) -Message 'extracted package templates contain no links'
+
     $PackagedCatalogPath = Join-Path $script:RuntimeRoot 'templates/skills/catalog.json'
     Assert-Path -Path $PackagedCatalogPath -Label 'packaged skill catalog'
     $PackagedCatalog = Read-DevKitSkillCatalog -Path $PackagedCatalogPath

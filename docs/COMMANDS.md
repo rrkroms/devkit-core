@@ -94,22 +94,35 @@ Generated output:
 │       ├── private-data.md
 │       ├── reports.md
 │       └── setup.md
-├── opencode/
-│   ├── opencode.json
-│   ├── agents/
-│   └── skills/
-└── openclaude/
-    ├── agents/
-    ├── skills/
-    └── settings.routing.example.json
+├── skills/
+│   └── <skill-id>/
+├── tools.json
+└── tools/
+    ├── opencode/
+    │   ├── opencode.json
+    │   ├── agents/
+    │   └── skills -> ../../skills
+    └── openclaude/
+        ├── agents/
+        ├── skills -> ../../skills
+        └── settings.routing.example.json
 ```
+
+The packaged `templates/tools.json` registry controls tool structure and default
+enablement. An explicit `tools.<id>` config value wins over `defaultEnabled`; an
+enabled unknown ID is an error. `.devkit/generated/tools.json` records only the
+enabled tools and their resolved project-relative paths. It is regenerated from
+the packaged registry and config on every setup, so editing it cannot change the
+next result.
 
 The OpenCode config selects `project-devkit` as `default_agent`. The OpenCode
 directory contains the engine OpenCode definitions plus project agents from
 `.devkit/profile/agents/`; the OpenClaude directory uses only the engine
-`AGENT.openclaude.md` definitions. Both skills directories link the installed
-`.devkit/skills/<id>/` trees and project-authored skills from
-`.devkit/profile/skills/`.
+`AGENT.openclaude.md` definitions. The canonical
+`.devkit/generated/skills/` tree links installed `.devkit/skills/<id>/` trees
+and project-authored skills from `.devkit/profile/skills/`. Each tool's `skills`
+entry links that shared tree, or falls back to a complete copy that `validate`
+compares by relative path and file hash.
 
 `agents/` holds the generated definition variants and on-demand task
 procedures. The always-loaded agent definition routes to each context file; it
@@ -122,9 +135,16 @@ Workspace links:
 ```text
 AGENTS.md              -> .devkit/generated/AGENTS.md
 WORKSPACE_CONTEXT.md   -> .devkit/generated/WORKSPACE_CONTEXT.md
-.opencode              -> .devkit/generated/opencode
-.openclaude            -> .devkit/generated/openclaude
+.opencode              -> .devkit/generated/tools/opencode
+.openclaude            -> .devkit/generated/tools/openclaude
 ```
+
+A root tool link that already resolves inside `.devkit/generated/` is managed
+and retargets without `-Force`. Other existing links require `-Force`. A real
+enabled tool directory stops setup before generation with a migration-required
+error; cleanup never deletes a real user-owned tool directory. Disabled managed
+links and stale generated tool folders are removed after enabled replacements
+have been generated.
 
 Each configured repository gets `AGENTS.md` -> its profile.
 
@@ -152,6 +172,9 @@ Validation fails when:
 - A generated file is missing or a root link points to the wrong target.
 - A generated agent context file is missing, stale or has the wrong engine
   version.
+- The generated tool registry is missing or stale, a legacy or disabled tool
+  folder remains, or a tool agents tree contains nested content.
+- A shared skills fallback copy differs from the canonical tree.
 - A generated OpenCode config is missing the default agent, the `.env` deny or
   the private-data permission rules.
 - A mandatory skill is missing, has drift, or is not in the expected state.

@@ -63,7 +63,7 @@
     $PrivateStatus = Get-TestGitStatus -RepositoryPath $Private
     Write-Check -Condition ([string]::IsNullOrWhiteSpace($PrivateStatus)) -Message "private targets are not visible to git status: $PrivateStatus"
 
-    $OpenCodeConfigPath = Join-Path $Private '.devkit/generated/opencode/opencode.json'
+    $OpenCodeConfigPath = Join-Path $Private '.devkit/generated/tools/opencode/opencode.json'
     $OpenCodeConfig = [System.IO.File]::ReadAllText($OpenCodeConfigPath) | ConvertFrom-Json
     $PermissionText = $OpenCodeConfig.permissions | ConvertTo-Json -Depth 5
     Write-Check -Condition ($PermissionText -match 'docs/private/\*\*') -Message 'OpenCode denies edits under private docs'

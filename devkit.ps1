@@ -206,6 +206,14 @@ try {
                 $Selections = @('none')
             }
 
+            $InitToolOverrides = @{}
+            if ($PSBoundParameters.ContainsKey('NoOpenCode')) {
+                $InitToolOverrides['OpenCode'] = -not [bool]$NoOpenCode
+            }
+            if ($PSBoundParameters.ContainsKey('OpenClaude')) {
+                $InitToolOverrides['OpenClaude'] = [bool]$OpenClaude
+            }
+
             $Result = Initialize-DevKitProject `
                 -Path $Path `
                 -ProjectId $ProjectId `
@@ -213,8 +221,7 @@ try {
                 -WorkspaceKind $WorkspaceKind `
                 -EngineMode $EngineMode `
                 -PrivateData $Selections `
-                -OpenCode (-not $NoOpenCode) `
-                -OpenClaude ([bool]$OpenClaude) `
+                @InitToolOverrides `
                 -CoreRepository $CoreRepository `
                 -ReportRemote $ReportRemote `
                 -Force:$Force

@@ -24,7 +24,18 @@
     Assert-Path -Path (Join-Path $Plain 'WORKSPACE_CONTEXT.md') -Label 'root WORKSPACE_CONTEXT.md'
     Assert-Path -Path (Join-Path $Plain '.opencode') -Label 'root .opencode'
     Assert-Path -Path (Join-Path $Plain '.devkit/generated/AGENTS.md') -Label 'generated AGENTS.md'
-    Assert-Path -Path (Join-Path $Plain '.devkit/generated/opencode/opencode.json') -Label 'generated OpenCode config'
+    Assert-Path -Path (Join-Path $Plain '.devkit/generated/tools/opencode/opencode.json') -Label 'generated OpenCode config'
+    Assert-Path -Path (Join-Path $Plain '.devkit/generated/skills') -Label 'canonical shared skills tree'
+    Assert-NoPath -Path (Join-Path $Plain '.devkit/generated/opencode') -Label 'removed generated OpenCode root'
+    Assert-NoPath -Path (Join-Path $Plain '.devkit/generated/openclaude') -Label 'removed generated OpenClaude root'
+    $PlainToolRegistryPath = Join-Path $Plain '.devkit/generated/tools.json'
+    Assert-Path -Path $PlainToolRegistryPath -Label 'generated tool registry'
+    $PlainToolRegistry = [System.IO.File]::ReadAllText($PlainToolRegistryPath) | ConvertFrom-Json
+    Write-Check -Condition ($PlainToolRegistry.schema -eq 1) -Message 'generated tool registry uses schema 1'
+    Write-Check -Condition (@($PlainToolRegistry.tools).Count -eq 1 -and [string]$PlainToolRegistry.tools[0].id -eq 'opencode') -Message 'generated tool registry lists only the enabled tool'
+    Write-Check -Condition ([string]$PlainToolRegistry.tools[0].generatedRoot -eq '.devkit/generated/tools/opencode') -Message 'generated tool registry records the project-relative generated root'
+    $PlainRootTarget = Get-DevKitLinkTarget -Path (Join-Path $Plain '.opencode')
+    Write-Check -Condition (Test-DevKitSamePath -FirstPath $PlainRootTarget -SecondPath (Join-Path $Plain '.devkit/generated/tools/opencode')) -Message 'root OpenCode link resolves to the registry tool folder'
     $GeneratedAgentRoot = Join-Path $Plain '.devkit/generated/agents'
     foreach ($AgentId in @('backup-coder', 'documentation-manager', 'project-coder', 'project-devkit', 'researcher')) {
         Assert-Path -Path (Join-Path $GeneratedAgentRoot "$AgentId/AGENT.md") -Label "generated $AgentId OpenCode definition"
@@ -80,6 +91,26 @@
     $ValidateAgain = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
     Write-Check -Condition ($ValidateAgain.ExitCode -eq 0) -Message 'plain validate still passes'
 
+    Write-DevKitTextFile -Path $PlainToolRegistryPath -Content (@'
+{
+  "schema": 1,
+  "tools": [
+    {
+      "id": "unknown-tool",
+      "rootLink": ".unknown",
+      "generatedRoot": ".devkit/generated/tools/unknown-tool"
+    }
+  ]
+}
+'@ + [Environment]::NewLine)
+    $TamperedRegistryValidate = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
+    Write-Check -Condition ($TamperedRegistryValidate.ExitCode -eq 2) -Message 'validate rejects a tampered generated tool registry'
+    $RegistryRebuild = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($RegistryRebuild.ExitCode -eq 0) -Message 'setup rebuilds a tampered generated tool registry from source'
+    $RebuiltRegistry = [System.IO.File]::ReadAllText($PlainToolRegistryPath) | ConvertFrom-Json
+    Write-Check -Condition (@($RebuiltRegistry.tools).Count -eq 1 -and [string]$RebuiltRegistry.tools[0].id -eq 'opencode') -Message 'generated registry tampering does not drive generation'
+    Assert-NoPath -Path (Join-Path $Plain '.devkit/generated/tools/unknown-tool') -Label 'unknown generated tool from tampered registry'
+
     $ProfilePath = Join-Path $Plain '.devkit/profile/AGENTS.md'
     [System.IO.File]::AppendAllText($ProfilePath, [Environment]::NewLine + 'Stale change.' + [Environment]::NewLine)
     $StaleValidate = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
@@ -103,7 +134,15 @@
     Assert-Path -Path (Join-Path $Plain '.openclaude') -Label 'root .openclaude'
     Assert-Path -Path (Join-Path $Plain '.openclaude/agents/project-coder.md') -Label 'OpenClaude project-coder agent'
     Assert-Path -Path (Join-Path $Plain '.openclaude/agents/project-devkit.md') -Label 'OpenClaude project-devkit agent'
-    Assert-Content -Path (Join-Path $Plain '.devkit/generated/openclaude/settings.routing.example.json') -Pattern 'project-devkit' -Label 'OpenClaude routing includes project-devkit'
+    Assert-Content -Path (Join-Path $Plain '.devkit/generated/tools/openclaude/settings.routing.example.json') -Pattern 'project-devkit' -Label 'OpenClaude routing includes project-devkit'
+    $BothToolsRegistry = [System.IO.File]::ReadAllText($PlainToolRegistryPath) | ConvertFrom-Json
+    Write-Check -Condition ((@($BothToolsRegistry.tools | ForEach-Object { [string]$_.id }) -join ',') -eq 'opencode,openclaude') -Message 'generated registry records both enabled tools in source order'
+    $OpenClaudeRootTarget = Get-DevKitLinkTarget -Path (Join-Path $Plain '.openclaude')
+    Write-Check -Condition (Test-DevKitSamePath -FirstPath $OpenClaudeRootTarget -SecondPath (Join-Path $Plain '.devkit/generated/tools/openclaude')) -Message 'root OpenClaude link resolves to the registry tool folder'
+    foreach ($ToolId in @('opencode', 'openclaude')) {
+        $ToolSkillsTarget = Get-DevKitLinkTarget -Path (Join-Path $Plain ".devkit/generated/tools/$ToolId/skills")
+        Write-Check -Condition (Test-DevKitSamePath -FirstPath $ToolSkillsTarget -SecondPath (Join-Path $Plain '.devkit/generated/skills')) -Message "$ToolId consumes the one canonical skills tree"
+    }
     $ProfileAgentPath = Join-Path $Plain '.devkit/profile/agents/project-notes.md'
     Write-DevKitTextFile -Path $ProfileAgentPath -Content @'
 ---
@@ -135,7 +174,7 @@ mode: subagent
     Assert-Content -Path (Join-Path $AgentContextRoot 'private-data.md') -Pattern 'keeps the committed\s+private\s+copy' -Label 'private context describes prune correctly'
     Assert-Content -Path (Join-Path $AgentContextRoot 'reports.md') -Pattern 'gh issue create' -Label 'report context describes default submission'
     Assert-Content -Path (Join-Path $AgentContextRoot 'setup.md') -Pattern 'devkit skills' -Label 'setup context covers skills'
-    Assert-Path -Path (Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md') -Label 'OpenCode project-devkit agent'
+    Assert-Path -Path (Join-Path $Plain '.devkit/generated/tools/opencode/agents/project-devkit.md') -Label 'OpenCode project-devkit agent'
 
     $StaleContext = Join-Path $AgentContextRoot 'stale.md'
     Write-DevKitTextFile -Path $StaleContext -Content ('stale context' + [Environment]::NewLine)
@@ -158,7 +197,7 @@ description: Project-authored skill fixture.
     Assert-NoPath -Path $StaleContext -Label 'stale agent context removed by setup'
     Assert-NoPath -Path (Join-Path $Plain '.devkit/generated/agents/retired-agent') -Label 'stale agent folder removed by setup'
     Assert-NoPath -Path (Join-Path $Plain '.devkit/generated/agent-context') -Label 'legacy generated agent context removed by setup'
-    foreach ($TreeRoot in @('.devkit/generated/opencode/skills', '.devkit/generated/openclaude/skills')) {
+    foreach ($TreeRoot in @('.devkit/generated/skills', '.devkit/generated/tools/opencode/skills', '.devkit/generated/tools/openclaude/skills')) {
         Assert-Path -Path (Join-Path $Plain ($TreeRoot + '/fixture-skill/SKILL.md')) -Label "$TreeRoot installed skill"
         Assert-Path -Path (Join-Path $Plain ($TreeRoot + '/fixture-skill/extensions/index.json')) -Label "$TreeRoot installed skill extensions"
         Assert-Path -Path (Join-Path $Plain ($TreeRoot + '/release-notes/SKILL.md')) -Label "$TreeRoot profile skill"
@@ -181,9 +220,22 @@ description: Project-authored skill fixture.
     Write-Check -Condition (-not $RepairedContext.Contains('stale context')) -Message 'setup rewrites the generated agent context'
     Assert-NoPath -Path (Join-Path $Plain '.devkit/generated/agents/retired-agent') -Label 'setup removes a stale generated agent folder'
 
-    $GeneratedOpenCode = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/generated/opencode/opencode.json')) | ConvertFrom-Json
+    $NestedAgentContext = Join-Path $Plain '.devkit/generated/tools/opencode/agents/project-devkit_context/task.md'
+    Write-DevKitTextFile -Path $NestedAgentContext -Content ('nested context must not be discovered' + [Environment]::NewLine)
+    $NestedAgentValidate = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
+    Write-Check -Condition ($NestedAgentValidate.ExitCode -eq 2) -Message 'validate rejects nested Markdown in a tool agents tree'
+    Write-Check -Condition ($NestedAgentValidate.Output -match 'nested directory') -Message 'nested agent discovery failure explains the problem'
+    $NestedAgentRepair = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($NestedAgentRepair.ExitCode -eq 0) -Message 'setup removes nested tool agent context'
+    foreach ($ToolId in @('opencode', 'openclaude')) {
+        $NestedMarkdown = @(Get-ChildItem -LiteralPath (Join-Path $Plain ".devkit/generated/tools/$ToolId/agents") -Recurse -File -Filter '*.md' |
+                Where-Object { $_.Directory.FullName -ne (Join-Path $Plain ".devkit/generated/tools/$ToolId/agents") })
+        Write-Check -Condition ($NestedMarkdown.Count -eq 0) -Message "$ToolId agents tree contains only top-level definitions"
+    }
+
+    $GeneratedOpenCode = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/generated/tools/opencode/opencode.json')) | ConvertFrom-Json
     Write-Check -Condition ([string]$GeneratedOpenCode.default_agent -eq 'project-devkit') -Message 'OpenCode defaults to the project-devkit agent'
-    $ProjectAgentText = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/generated/opencode/agents/project-devkit.md'))
+    $ProjectAgentText = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/generated/tools/opencode/agents/project-devkit.md'))
     Write-Check -Condition ($ProjectAgentText -match '(?m)^  - action: shell\r?\n    resource: "\*"\r?\n    effect: deny\r?$') -Message 'project-devkit denies every shell command by default'
     Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('*devkit.ps1 private*')) -Message 'project-devkit allows the private data command'
     Write-Check -Condition ($ProjectAgentText -match [regex]::Escape('*devkit.ps1 report*')) -Message 'project-devkit allows the report command'
@@ -227,6 +279,207 @@ description: Project-authored skill fixture.
     Write-Check -Condition (-not ($CoreAgentText -match '(?i)vendored engine by default|global engine opt-in')) -Message 'core-maintainer has no vendored or global default text'
     Write-Check -Condition ($CoreAgentText.Contains('templates/agents/<agent>/<topic>.md')) -Message 'core-maintainer points at the task context templates'
     Write-Check -Condition ($CoreAgentText -match '(?m)^## Agent context rule\r?$') -Message 'core-maintainer states the agent context rule'
+
+    Write-Host ''
+    Write-Host 'Test: tool registry and generated layout' -ForegroundColor Cyan
+    $SourceRegistryPath = Join-Path $DevKitRoot 'templates/tools.json'
+    $SourceRegistryText = [System.IO.File]::ReadAllText($SourceRegistryPath)
+    $RegistryCases = @(
+        [pscustomobject]@{
+            Name = 'duplicate IDs'
+            Pattern = 'duplicate tool id'
+            Mutate = { param($Registry) $Registry.tools = @($Registry.tools) + @($Registry.tools[0]) }
+        },
+        [pscustomobject]@{
+            Name = 'unknown adapters'
+            Pattern = 'unknown config adapter'
+            Mutate = { param($Registry) $Registry.tools[0].configAdapter = 'unknown' }
+        },
+        [pscustomobject]@{
+            Name = 'missing templates'
+            Pattern = 'config template is missing'
+            Mutate = { param($Registry) $Registry.tools[0].configTemplate = 'opencode/missing.json' }
+        },
+        [pscustomobject]@{
+            Name = 'unsafe generated roots'
+            Pattern = 'not normalized'
+            Mutate = { param($Registry) $Registry.tools[0].generatedRoot = '../opencode' }
+        },
+        [pscustomobject]@{
+            Name = 'unsafe root links'
+            Pattern = 'unsafe rootLink'
+            Mutate = { param($Registry) $Registry.tools[0].rootLink = '/opencode' }
+        }
+    )
+    $RegistryCaseIndex = 0
+    foreach ($RegistryCase in $RegistryCases) {
+        $RegistryCaseIndex++
+        $BadRegistry = $SourceRegistryText | ConvertFrom-Json
+        & $RegistryCase.Mutate $BadRegistry
+        $BadRegistryPath = Join-Path $TestRoot "bad-tools-$RegistryCaseIndex.json"
+        Write-DevKitTextFile -Path $BadRegistryPath -Content (($BadRegistry | ConvertTo-Json -Depth 20) + [Environment]::NewLine)
+        $Rejected = $false
+        $RejectionText = ''
+        try {
+            $null = Read-DevKitToolRegistry -EngineRoot $script:RuntimeRoot -Path $BadRegistryPath
+        }
+        catch {
+            $Rejected = $true
+            $RejectionText = $_.Exception.Message
+        }
+        Write-Check -Condition $Rejected -Message "tool registry rejects $($RegistryCase.Name)"
+        Write-Check -Condition ($RejectionText -match $RegistryCase.Pattern) -Message "tool registry $($RegistryCase.Name) error is specific"
+    }
+
+    $UnknownToolProject = Join-Path $TestRoot 'unknown-tool-project'
+    $UnknownToolInit = Invoke-DevKit -Arguments @('init', '-Path', $UnknownToolProject, '-ProjectId', 'unknown-tool-project')
+    Write-Check -Condition ($UnknownToolInit.ExitCode -eq 0) -Message 'unknown tool fixture initializes'
+    Set-TestConfig -Path (Join-Path $UnknownToolProject '.devkit/config.json') -Mutate {
+        param($Config)
+        $Config.tools | Add-Member -NotePropertyName 'unknown-tool' -NotePropertyValue $true
+    }
+    $UnknownToolSetup = Invoke-DevKit -Arguments @('setup', '-Path', $UnknownToolProject)
+    Write-Check -Condition ($UnknownToolSetup.ExitCode -ne 0) -Message 'setup rejects an enabled unknown tool id'
+    Write-Check -Condition ($UnknownToolSetup.Output -match 'unknown tool id') -Message 'unknown tool error names the invalid id'
+    Assert-NoPath -Path (Join-Path $UnknownToolProject '.devkit/generated') -Label 'unknown tool failure changes no generated files'
+    Set-TestConfig -Path (Join-Path $UnknownToolProject '.devkit/config.json') -Mutate {
+        param($Config)
+        $Config.tools.'unknown-tool' = $false
+    }
+    $DisabledUnknownSetup = Invoke-DevKit -Arguments @('setup', '-Path', $UnknownToolProject)
+    Write-Check -Condition ($DisabledUnknownSetup.ExitCode -eq 0) -Message 'a disabled unknown tool id does not enable generation'
+    $DisabledUnknownRegistry = [System.IO.File]::ReadAllText((Join-Path $UnknownToolProject '.devkit/generated/tools.json')) | ConvertFrom-Json
+    Write-Check -Condition (@($DisabledUnknownRegistry.tools | Where-Object { $_.id -eq 'unknown-tool' }).Count -eq 0) -Message 'disabled unknown id is absent from generated registry'
+
+    $RuntimeRegistryPath = Join-Path $script:RuntimeRoot 'templates/tools.json'
+    $RuntimeRegistryText = [System.IO.File]::ReadAllText($RuntimeRegistryPath)
+    try {
+        $RuntimeRegistry = $RuntimeRegistryText | ConvertFrom-Json
+        $RuntimeRegistry.tools[1].defaultEnabled = $true
+        Write-DevKitTextFile -Path $RuntimeRegistryPath -Content (($RuntimeRegistry | ConvertTo-Json -Depth 20) + [Environment]::NewLine)
+        $RegistryDefaultsProject = Join-Path $TestRoot 'registry-defaults-project'
+        $RegistryDefaultsInit = Invoke-DevKit -Arguments @('init', '-Path', $RegistryDefaultsProject, '-ProjectId', 'registry-defaults-project')
+        Write-Check -Condition ($RegistryDefaultsInit.ExitCode -eq 0) -Message 'registry default fixture initializes'
+        $RegistryDefaultsConfig = [System.IO.File]::ReadAllText((Join-Path $RegistryDefaultsProject '.devkit/config.json')) | ConvertFrom-Json
+        Write-Check -Condition ($RegistryDefaultsConfig.tools.opencode -and $RegistryDefaultsConfig.tools.openclaude) -Message 'omitted init flags preserve registry defaultEnabled values'
+        $RegistryFlagsProject = Join-Path $TestRoot 'registry-flags-project'
+        $RegistryFlagsInit = Invoke-DevKit -Arguments @('init', '-Path', $RegistryFlagsProject, '-ProjectId', 'registry-flags-project', '-NoOpenCode')
+        Write-Check -Condition ($RegistryFlagsInit.ExitCode -eq 0) -Message 'registry flag override fixture initializes'
+        $RegistryFlagsConfig = [System.IO.File]::ReadAllText((Join-Path $RegistryFlagsProject '.devkit/config.json')) | ConvertFrom-Json
+        Write-Check -Condition (-not $RegistryFlagsConfig.tools.opencode -and $RegistryFlagsConfig.tools.openclaude) -Message 'explicit init flag overrides only its own registry default'
+    }
+    finally {
+        Write-DevKitTextFile -Path $RuntimeRegistryPath -Content $RuntimeRegistryText
+    }
+
+    $MigrationGuardProject = Join-Path $TestRoot 'migration-guard-project'
+    $MigrationGuardInit = Invoke-DevKit -Arguments @('init', '-Path', $MigrationGuardProject, '-ProjectId', 'migration-guard-project')
+    Write-Check -Condition ($MigrationGuardInit.ExitCode -eq 0) -Message 'migration guard fixture initializes'
+    $MigrationGuardRoot = Join-Path $MigrationGuardProject '.opencode'
+    $MigrationGuardFile = Join-Path $MigrationGuardRoot 'keep.txt'
+    Write-DevKitTextFile -Path $MigrationGuardFile -Content ('user tool content' + [Environment]::NewLine)
+    $MigrationDryRun = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationGuardProject, '-DryRun')
+    Write-Check -Condition ($MigrationDryRun.ExitCode -eq 0) -Message 'dry run reports a real tool folder without changing it'
+    Write-Check -Condition ($MigrationDryRun.Output -match 'Migration required') -Message 'dry run names the required migration'
+    $MigrationNoForce = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationGuardProject)
+    Write-Check -Condition ($MigrationNoForce.ExitCode -eq 4) -Message 'setup refuses a real tool folder without migration'
+    Write-Check -Condition ($MigrationNoForce.Output -match 'Migration is required') -Message 'real tool folder error explains that migration is required'
+    $MigrationForcePhase = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationGuardProject, '-Force')
+    Write-Check -Condition ($MigrationForcePhase.ExitCode -eq 4) -Message 'registry phase never replaces a real tool folder with -Force'
+    Assert-Content -Path $MigrationGuardFile -Pattern 'user tool content' -Label 'real tool folder remains usable after refused setup'
+    Assert-NoPath -Path (Join-Path $MigrationGuardProject '.devkit/generated') -Label 'migration refusal happens before generation'
+
+    $OldGeneratedOpenCode = Join-Path $Plain '.devkit/generated/opencode'
+    New-Item -ItemType Directory -Path $OldGeneratedOpenCode -Force | Out-Null
+    Remove-DevKitLinkPath -Path (Join-Path $Plain '.opencode')
+    $null = New-DevKitDirectoryLink -LinkPath (Join-Path $Plain '.opencode') -TargetPath $OldGeneratedOpenCode
+    $ManagedRetarget = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($ManagedRetarget.ExitCode -eq 0) -Message "old managed root retargets without -Force: $($ManagedRetarget.Output)"
+    $RetargetedRoot = Get-DevKitLinkTarget -Path (Join-Path $Plain '.opencode')
+    Write-Check -Condition (Test-DevKitSamePath -FirstPath $RetargetedRoot -SecondPath (Join-Path $Plain '.devkit/generated/tools/opencode')) -Message 'old managed root resolves to the new tool folder'
+    Assert-NoPath -Path $OldGeneratedOpenCode -Label 'old generated tool folder removed after retargeting'
+
+    $ExternalToolRoot = Join-Path $TestRoot 'external-tool-root'
+    New-Item -ItemType Directory -Path $ExternalToolRoot -Force | Out-Null
+    Remove-DevKitLinkPath -Path (Join-Path $Plain '.opencode')
+    $null = New-DevKitDirectoryLink -LinkPath (Join-Path $Plain '.opencode') -TargetPath $ExternalToolRoot
+    $ExternalNoForce = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($ExternalNoForce.ExitCode -eq 4) -Message 'non-DevKit root link still requires -Force'
+    $ExternalTargetAfterRefusal = Get-DevKitLinkTarget -Path (Join-Path $Plain '.opencode')
+    Write-Check -Condition (Test-DevKitSamePath -FirstPath $ExternalTargetAfterRefusal -SecondPath $ExternalToolRoot) -Message 'refused external root link is unchanged'
+    $ExternalForced = Invoke-DevKit -Arguments @('setup', '-Path', $Plain, '-Force')
+    Write-Check -Condition ($ExternalForced.ExitCode -eq 0) -Message 'explicit force replaces an external root link'
+    Assert-Path -Path $ExternalToolRoot -Label 'external root link target preserved'
+
+    $RetiredGeneratedTool = Join-Path $Plain '.devkit/generated/tools/retired-tool'
+    Write-DevKitTextFile -Path (Join-Path $RetiredGeneratedTool 'stale.txt') -Content ('stale' + [Environment]::NewLine)
+    Set-TestConfig -Path (Join-Path $Plain '.devkit/config.json') -Mutate {
+        param($Config)
+        $Config.tools.openclaude = $false
+    }
+    $DisableToolSetup = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($DisableToolSetup.ExitCode -eq 0) -Message 'setup cleans stale and disabled generated tool folders'
+    Assert-NoPath -Path $RetiredGeneratedTool -Label 'stale generated tool folder removed'
+    Assert-NoPath -Path (Join-Path $Plain '.devkit/generated/tools/openclaude') -Label 'disabled generated tool folder removed'
+    Assert-NoPath -Path (Join-Path $Plain '.openclaude') -Label 'disabled managed root link removed'
+    $DisabledRealRoot = Join-Path $Plain '.openclaude'
+    $DisabledRealFile = Join-Path $DisabledRealRoot 'keep.txt'
+    Write-DevKitTextFile -Path $DisabledRealFile -Content ('disabled user tool content' + [Environment]::NewLine)
+    $DisabledRealSetup = Invoke-DevKit -Arguments @('setup', '-Path', $Plain)
+    Write-Check -Condition ($DisabledRealSetup.ExitCode -eq 0) -Message 'disabled real tool root does not require migration'
+    Assert-Content -Path $DisabledRealFile -Pattern 'disabled user tool content' -Label 'disabled real tool root is never deleted'
+
+    $LinksScriptPath = Join-Path $script:RuntimeRoot 'src/Lib/Links.ps1'
+    $LinksScriptText = [System.IO.File]::ReadAllText($LinksScriptPath)
+    $FileCopyProject = Join-Path $TestRoot 'file-copy-project'
+    $FileCopyInit = Invoke-DevKit -Arguments @('init', '-Path', $FileCopyProject, '-ProjectId', 'file-copy-project')
+    Write-Check -Condition ($FileCopyInit.ExitCode -eq 0) -Message 'file-copy fallback fixture initializes'
+    try {
+        $ModifiedLinks = $LinksScriptText.Replace('    $FirstError = $null', "    throw 'simulated file link failure'")
+        Write-Check -Condition ($ModifiedLinks -ne $LinksScriptText) -Message 'file-link failure injection applies'
+        Write-DevKitTextFile -Path $LinksScriptPath -Content $ModifiedLinks
+        $FileCopySetup = Invoke-DevKit -Arguments @('setup', '-Path', $FileCopyProject)
+        Write-Check -Condition ($FileCopySetup.ExitCode -eq 0) -Message "file-link failure falls back to copies: $($FileCopySetup.Output)"
+        $CopiedDefinitionPath = Join-Path $FileCopyProject '.devkit/generated/tools/opencode/agents/project-devkit.md'
+        $CopiedDefinitionItem = Get-Item -LiteralPath $CopiedDefinitionPath -Force
+        Write-Check -Condition (-not (Test-DevKitIsLink -Item $CopiedDefinitionItem)) -Message 'fallback definition is a real file copy'
+        Write-Check -Condition ((Get-DevKitFileHash -Path $CopiedDefinitionPath) -eq (Get-DevKitFileHash -Path (Join-Path $FileCopyProject '.devkit/generated/agents/project-devkit/AGENT.md'))) -Message 'fallback definition copy is byte-identical'
+        $FileCopyValidate = Invoke-DevKit -Arguments @('validate', '-Path', $FileCopyProject)
+        Write-Check -Condition ($FileCopyValidate.ExitCode -eq 0) -Message 'validation accepts byte-identical definition fallback copies'
+    }
+    finally {
+        Write-DevKitTextFile -Path $LinksScriptPath -Content $LinksScriptText
+    }
+
+    $DirectoryCopyProject = Join-Path $TestRoot 'directory-copy-project'
+    $DirectoryCopyInit = Invoke-DevKit -Arguments @('init', '-Path', $DirectoryCopyProject, '-ProjectId', 'directory-copy-project')
+    Write-Check -Condition ($DirectoryCopyInit.ExitCode -eq 0) -Message 'directory-copy fallback fixture initializes'
+    try {
+        $Injection = "    if (`$LinkPath -match '[\\/]tools[\\/][^\\/]+[\\/]skills`$') { throw 'simulated directory link failure' }" + [Environment]::NewLine + '    $SymlinkError = ''not attempted'''
+        $ModifiedLinks = $LinksScriptText.Replace('    $SymlinkError = ''not attempted''', $Injection)
+        Write-Check -Condition ($ModifiedLinks -ne $LinksScriptText) -Message 'directory-link failure injection applies'
+        Write-DevKitTextFile -Path $LinksScriptPath -Content $ModifiedLinks
+        $DirectoryCopySetup = Invoke-DevKit -Arguments @('setup', '-Path', $DirectoryCopyProject)
+        Write-Check -Condition ($DirectoryCopySetup.ExitCode -eq 0) -Message "directory-link failure falls back to a skills copy: $($DirectoryCopySetup.Output)"
+        $CopiedSkillsPath = Join-Path $DirectoryCopyProject '.devkit/generated/tools/opencode/skills'
+        $CopiedSkillsItem = Get-Item -LiteralPath $CopiedSkillsPath -Force
+        Write-Check -Condition (-not (Test-DevKitIsLink -Item $CopiedSkillsItem)) -Message 'fallback shared skills path is a real directory copy'
+        $SharedSkillsPath = Join-Path $DirectoryCopyProject '.devkit/generated/skills'
+        Write-Check -Condition ((Get-DevKitDirectoryContentHash -Path $CopiedSkillsPath) -eq (Get-DevKitDirectoryContentHash -Path $SharedSkillsPath)) -Message 'fallback skills copy matches the complete canonical tree'
+        $DirectoryCopyValidate = Invoke-DevKit -Arguments @('validate', '-Path', $DirectoryCopyProject)
+        Write-Check -Condition ($DirectoryCopyValidate.ExitCode -eq 0) -Message "validation accepts an identical skills fallback copy: $($DirectoryCopyValidate.Output)"
+        $CopyOnlyFile = Join-Path $CopiedSkillsPath 'copy-only.txt'
+        Write-DevKitTextFile -Path $CopyOnlyFile -Content ('drift' + [Environment]::NewLine)
+        $DirectoryDriftValidate = Invoke-DevKit -Arguments @('validate', '-Path', $DirectoryCopyProject)
+        Write-Check -Condition ($DirectoryDriftValidate.ExitCode -eq 2) -Message 'validation rejects a differing skills fallback copy'
+        Write-Check -Condition ($DirectoryDriftValidate.Output -match 'differs from the generated directory') -Message 'skills copy drift reports the whole-tree comparison failure'
+    }
+    finally {
+        Write-DevKitTextFile -Path $LinksScriptPath -Content $LinksScriptText
+    }
+    $DirectoryCopyRepair = Invoke-DevKit -Arguments @('setup', '-Path', $DirectoryCopyProject)
+    Write-Check -Condition ($DirectoryCopyRepair.ExitCode -eq 0) -Message 'setup repairs a drifted skills fallback copy'
+    Assert-NoPath -Path (Join-Path $DirectoryCopyProject '.devkit/generated/tools/opencode/skills/copy-only.txt') -Label 'skills fallback drift removed'
 
     Write-Host ''
     Write-Host 'Test: skills' -ForegroundColor Cyan

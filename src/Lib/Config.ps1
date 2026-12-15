@@ -9,8 +9,7 @@ function New-DevKitDefaultConfig {
         [ValidateSet('plain', 'multi-repo', 'superproject', 'mixed')][string]$WorkspaceKind = 'plain',
         [ValidateSet('system', 'portable')][string]$EngineMode = 'system',
         [string]$EngineVersion = '',
-        [bool]$OpenCode = $true,
-        [bool]$OpenClaude = $false,
+        [hashtable]$ToolOverrides = @{},
         [string]$CoreRepository = '',
         [string]$ReportTarget = '',
         [string]$ReportRemote = ''
@@ -22,6 +21,28 @@ function New-DevKitDefaultConfig {
             (Test-Path -LiteralPath $script:DevKitVersionPath -PathType Leaf)) {
             $EngineVersion = ((Get-Content -LiteralPath $script:DevKitVersionPath -Raw).Trim())
         }
+    }
+
+    $Registry = Read-DevKitToolRegistry -EngineRoot $script:DevKitSourceRoot
+    $KnownTools = @{}
+    foreach ($Tool in @($Registry.tools)) {
+        $KnownTools[[string]$Tool.id] = $true
+    }
+    foreach ($ToolId in @($ToolOverrides.Keys)) {
+        if (-not $KnownTools.ContainsKey([string]$ToolId)) {
+            throw "Cannot set enablement for unknown tool id '$ToolId'."
+        }
+        if ($ToolOverrides[$ToolId] -isnot [bool]) {
+            throw "Tool enablement override '$ToolId' must be boolean."
+        }
+    }
+    $ToolValues = [ordered]@{}
+    foreach ($Tool in @($Registry.tools)) {
+        $Enabled = [bool]$Tool.defaultEnabled
+        if ($ToolOverrides.ContainsKey([string]$Tool.id)) {
+            $Enabled = [bool]$ToolOverrides[[string]$Tool.id]
+        }
+        $ToolValues[[string]$Tool.id] = $Enabled
     }
 
     return [pscustomobject]@{
@@ -60,10 +81,7 @@ function New-DevKitDefaultConfig {
             datasets = @()
             secrets  = @()
         }
-        tools         = [pscustomobject]@{
-            opencode  = $OpenCode
-            openclaude = $OpenClaude
-        }
+        tools         = [pscustomobject]$ToolValues
     }
 }
 

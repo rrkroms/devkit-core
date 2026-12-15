@@ -65,6 +65,15 @@
   `setup` rebuilds the tree, removes the legacy `generated/agent-context/` tree,
   `validate` rejects a missing or stale file, and the `Static` suite enforces
   prompt size and router completeness.
+- Added the packaged `templates/tools.json` source registry. Init, setup and
+  validation resolve the same tool list, with explicit `tools.<id>` config
+  values overriding registry defaults and enabled unknown IDs rejected. Setup
+  now generates `.devkit/generated/tools/<id>/`, one canonical
+  `.devkit/generated/skills/` tree and output-only
+  `.devkit/generated/tools.json`; the generated registry never drives
+  generation. Tool roots retarget to the new folders, stale generated folders
+  and disabled managed links are cleaned without deleting real user folders,
+  and shared-skills copy fallbacks are validated by whole-tree content hashes.
 
 ## 0.3.0
 

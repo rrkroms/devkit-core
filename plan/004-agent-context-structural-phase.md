@@ -1,7 +1,7 @@
 # 004 - Agent context structural phase
 
 > Status: Approved structure; corrected after the tool-discovery, plan-merge and
-> safety reviews on 2026-12-14. Not implemented yet.
+> safety reviews on 2026-12-14. Phases 1-2 complete; phase 3 pending.
 > Release: part of the owner-approved `0.4.0` scope. This phase keeps `VERSION`
 > and the package manifest at `0.4.0`; only the owner creates tags or pushes.
 > Baseline: `c80d2fb` (lean prompts and on-demand task context) and `f5a721a`

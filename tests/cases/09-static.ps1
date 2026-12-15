@@ -42,7 +42,19 @@
     Write-Check -Condition ($DocText.Contains('entry-folder')) -Message 'docs describe the private entry-folder link'
     Write-Check -Condition ($DocText.Contains('Exit codes')) -Message 'docs contain the exit-code table'
     Write-Check -Condition ($DocText.Contains('.devkit/generated/agents')) -Message 'docs document generated task context'
+    Write-Check -Condition ($DocText.Contains('.devkit/generated/tools.json')) -Message 'docs document the generated tool registry'
+    Write-Check -Condition ($DocText.Contains('.devkit/generated/skills')) -Message 'docs document canonical shared skills'
+    Write-Check -Condition ($DocText.Contains('templates/tools.json')) -Message 'docs document the packaged source tool registry'
     Write-Check -Condition ($DocText.Contains('Always-loaded context')) -Message 'docs explain the always-loaded context boundary'
+
+    $SourceToolRegistryPath = Join-Path $DevKitRoot 'templates/tools.json'
+    Assert-Path -Path $SourceToolRegistryPath -Label 'source tool registry'
+    $SourceToolRegistry = Read-DevKitToolRegistry -EngineRoot $DevKitRoot -Path $SourceToolRegistryPath
+    Write-Check -Condition ($SourceToolRegistry.schema -eq 1) -Message 'source tool registry uses schema 1'
+    Write-Check -Condition (@($SourceToolRegistry.tools | Where-Object { $_.id -in @('opencode', 'openclaude') }).Count -eq 2) -Message 'source registry contains OpenCode and OpenClaude'
+    $SourceTemplateLinks = @(Get-ChildItem -LiteralPath (Join-Path $DevKitRoot 'templates') -Recurse -Force |
+            Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint })
+    Write-Check -Condition ($SourceTemplateLinks.Count -eq 0) -Message 'source templates contain no links'
 
     $AgentTemplatePaths = @(
         (Join-Path $DevKitRoot 'templates/AGENTS.core.md'),

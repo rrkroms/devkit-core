@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "tools": [
+    {
+      "id": "opencode",
+      "rootLink": ".opencode",
+      "generatedRoot": "tools/opencode",
+      "configTemplate": "opencode/opencode.base.json",
+      "configTarget": "opencode.json",
+      "configAdapter": "opencode",
+      "agentDefinition": "AGENT.md",
+      "agentDirectory": "agents",
+      "skillDirectory": "skills",
+      "defaultEnabled": true
+    },
+    {
+      "id": "openclaude",
+      "rootLink": ".openclaude",
+      "generatedRoot": "tools/openclaude",
+      "configTemplate": "openclaude/settings.routing.example.json",
+      "configTarget": "settings.routing.example.json",
+      "configAdapter": "copy",
+      "agentDefinition": "AGENT.openclaude.md",
+      "agentDirectory": "agents",
+      "skillDirectory": "skills",
+      "defaultEnabled": false
+    }
+  ]
+}

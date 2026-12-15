@@ -10,8 +10,8 @@ function Initialize-DevKitProject {
         [ValidateSet('plain', 'multi-repo', 'superproject', 'mixed')][string]$WorkspaceKind = 'plain',
         [ValidateSet('system', 'portable')][string]$EngineMode = 'system',
         [string[]]$PrivateData = @('none'),
-        [bool]$OpenCode = $true,
-        [bool]$OpenClaude = $false,
+        [AllowNull()][System.Nullable[bool]]$OpenCode = $null,
+        [AllowNull()][System.Nullable[bool]]$OpenClaude = $null,
         [string]$CoreRepository = '',
         [string]$ReportRemote = '',
         [switch]$Force
@@ -159,14 +159,21 @@ function Initialize-DevKitProject {
         }
     }
 
+    $ToolOverrides = @{}
+    if ($null -ne $OpenCode) {
+        $ToolOverrides['opencode'] = [bool]$OpenCode
+    }
+    if ($null -ne $OpenClaude) {
+        $ToolOverrides['openclaude'] = [bool]$OpenClaude
+    }
+
     $Config = New-DevKitDefaultConfig `
         -ProjectId $ProjectId `
         -ProjectName $ProjectName `
         -WorkspaceKind $WorkspaceKind `
         -EngineMode $EngineMode `
         -EngineVersion $EngineVersion `
-        -OpenCode $OpenCode `
-        -OpenClaude $OpenClaude `
+        -ToolOverrides $ToolOverrides `
         -CoreRepository $CoreRepository `
         -ReportTarget $ReportTarget `
         -ReportRemote $ReportRemote

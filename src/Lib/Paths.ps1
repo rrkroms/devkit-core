@@ -160,6 +160,44 @@ function Get-DevKitFileHash {
     return (([System.BitConverter]::ToString($Hash)) -replace '-', '').ToLowerInvariant()
 }
 
+function Get-DevKitDirectoryContentHash {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    $Root = Get-DevKitNormalizedPath -Path $Path
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+        throw "Directory not found for content hashing: '$Root'"
+    }
+
+    $Visit = {
+        param(
+            [string]$Current,
+            [int]$Depth
+        )
+        if ($Depth -gt 64) {
+            throw "Directory content hashing exceeded 64 levels under '$Root'. Check for a link cycle."
+        }
+        $Entries = @()
+        foreach ($Item in @(Get-ChildItem -LiteralPath $Current -Force | Sort-Object Name)) {
+            $Relative = Get-DevKitRelativePath -RootPath $Root -Path $Item.FullName
+            $Relative = $Relative -replace '\\', '/'
+            if ($Item.PSIsContainer) {
+                $Entries += 'D ' + $Relative
+                $Entries += @(& $Visit -Current $Item.FullName -Depth ($Depth + 1))
+            }
+            else {
+                $Entries += 'F ' + $Relative + ' ' + (Get-DevKitFileHash -Path $Item.FullName)
+            }
+        }
+        return @($Entries)
+    }
+
+    $Manifest = @(& $Visit -Current $Root -Depth 0 | Sort-Object -CaseSensitive)
+    return Get-DevKitStringHash -Value ($Manifest -join "`n")
+}
+
 function Write-DevKitTextFile {
     [CmdletBinding()]
     param(

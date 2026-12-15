@@ -321,13 +321,20 @@ It writes `.devkit/private/manifest.json` and is not configured here. See
 
 ### `tools`
 
-| Field | Default | Meaning |
+| Field | Registry default | Meaning |
 |---|---|---|
-| `opencode` | `true` | Generate `.opencode/` and link it at the workspace root |
-| `openclaude` | `false` | Generate `.openclaude/` and link it at the workspace root |
+| `opencode` | `true` | Generate `.devkit/generated/tools/opencode/` and link `.opencode/` at the workspace root |
+| `openclaude` | `false` | Generate `.devkit/generated/tools/openclaude/` and link `.openclaude/` at the workspace root |
 
-Both generated trees link the installed skills from `.devkit/skills/<id>/` and
-the project-authored skills from `.devkit/profile/skills/`.
+The packaged `templates/tools.json` owns the registry defaults. An explicit
+`tools.<id>` boolean wins when present; an omitted value uses `defaultEnabled`.
+An enabled ID absent from the registry is an error. Init flags override only
+their own IDs, and omitted flags preserve the registry defaults.
+
+`.devkit/generated/tools.json` records enabled tools as generated output only.
+The canonical `.devkit/generated/skills/` tree combines installed skills from
+`.devkit/skills/<id>/` with project-authored skills from
+`.devkit/profile/skills/`; every enabled tool consumes that shared tree.
 
 ### Project DevKit repository
 

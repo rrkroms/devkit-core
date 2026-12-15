@@ -241,7 +241,7 @@ function Add-DevKitGeneratedAgentDefinitionLinks {
     param(
         [Parameter(Mandatory = $true)][string]$SourceRoot,
         [Parameter(Mandatory = $true)][string]$TargetDirectory,
-        [Parameter(Mandatory = $true)][ValidateSet('AGENT.md', 'AGENT.openclaude.md')][string]$DefinitionName
+        [Parameter(Mandatory = $true)][string]$DefinitionName
     )
 
     if (-not (Test-Path -LiteralPath $TargetDirectory -PathType Container)) {
@@ -324,135 +324,6 @@ function Clear-DevKitGeneratedDirectory {
         Remove-DevKitPath -Path $Path
     }
     New-Item -ItemType Directory -Path $Path -Force | Out-Null
-}
-
-function Add-DevKitLinkedTemplateItems {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$SourceDirectory,
-        [Parameter(Mandatory = $true)][string]$TargetDirectory,
-        [ValidateSet('File', 'Directory')][string]$Kind = 'File'
-    )
-
-    if (-not (Test-Path -LiteralPath $SourceDirectory -PathType Container)) {
-        return
-    }
-
-    if (-not (Test-Path -LiteralPath $TargetDirectory -PathType Container)) {
-        New-Item -ItemType Directory -Path $TargetDirectory -Force | Out-Null
-    }
-
-    if ($Kind -eq 'File') {
-        $Items = @(Get-ChildItem -LiteralPath $SourceDirectory -File | Sort-Object Name)
-    }
-    else {
-        $Items = @(Get-ChildItem -LiteralPath $SourceDirectory -Directory | Sort-Object Name)
-    }
-
-    foreach ($Item in $Items) {
-        $TargetPath = Join-Path $TargetDirectory $Item.Name
-        Set-DevKitLink -LinkPath $TargetPath -TargetPath $Item.FullName -Kind $Kind -AllowCopy -Force | Out-Null
-    }
-}
-
-function Add-DevKitProjectSkillItems {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][string]$TargetDirectory
-    )
-
-    if (-not (Test-Path -LiteralPath $TargetDirectory -PathType Container)) {
-        New-Item -ItemType Directory -Path $TargetDirectory -Force | Out-Null
-    }
-
-    $InstalledRoot = Join-Path $ProjectRoot '.devkit/skills'
-    if (Test-Path -LiteralPath $InstalledRoot -PathType Container) {
-        $Installed = @(Get-ChildItem -LiteralPath $InstalledRoot -Directory -Force |
-                Where-Object { -not $_.Name.StartsWith('.', [System.StringComparison]::Ordinal) } |
-                Sort-Object Name)
-        foreach ($Item in $Installed) {
-            $TargetPath = Join-Path $TargetDirectory $Item.Name
-            Set-DevKitLink -LinkPath $TargetPath -TargetPath $Item.FullName -Kind Directory -AllowCopy -Force | Out-Null
-        }
-    }
-
-    Add-DevKitLinkedTemplateItems -SourceDirectory (Join-Path $ProjectRoot '.devkit/profile/skills') -TargetDirectory $TargetDirectory -Kind Directory
-}
-
-function New-DevKitGeneratedOpenCode {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
-        [Parameter(Mandatory = $true)][string]$EngineRoot,
-        [Parameter(Mandatory = $true)]$Config
-    )
-
-    $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot
-    $OpenCodeRoot = Join-Path $GeneratedRoot 'opencode'
-    Clear-DevKitGeneratedDirectory -Path $OpenCodeRoot
-
-    $BasePath = Join-Path $EngineRoot 'templates/opencode/opencode.base.json'
-    if (-not (Test-Path -LiteralPath $BasePath -PathType Leaf)) {
-        throw "OpenCode base config not found: '$BasePath'"
-    }
-    $Base = [System.IO.File]::ReadAllText($BasePath) | ConvertFrom-Json
-    $Permissions = @(Get-DevKitProperty -Object $Base -Name 'permissions' -Default @())
-    $PrivateRules = Get-DevKitPrivatePermissionRules -WorkspaceRoot $WorkspaceRoot -Config $Config
-    foreach ($Rule in $PrivateRules) {
-        $Permissions += $Rule
-    }
-    $Base.permissions = $Permissions
-    $Base.default_agent = 'project-devkit'
-
-    $ConfigJson = $Base | ConvertTo-Json -Depth 20
-    Write-DevKitTextFile -Path (Join-Path $OpenCodeRoot 'opencode.json') -Content ($ConfigJson + [Environment]::NewLine)
-
-    $AgentsTarget = Join-Path $OpenCodeRoot 'agents'
-    New-Item -ItemType Directory -Path $AgentsTarget -Force | Out-Null
-    Add-DevKitGeneratedAgentDefinitionLinks `
-        -SourceRoot (Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot) `
-        -TargetDirectory $AgentsTarget `
-        -DefinitionName 'AGENT.md'
-    Add-DevKitLinkedTemplateItems -SourceDirectory (Join-Path $ProjectRoot '.devkit/profile/agents') -TargetDirectory $AgentsTarget -Kind File
-
-    $SkillsTarget = Join-Path $OpenCodeRoot 'skills'
-    New-Item -ItemType Directory -Path $SkillsTarget -Force | Out-Null
-    Add-DevKitProjectSkillItems -ProjectRoot $ProjectRoot -TargetDirectory $SkillsTarget
-
-    return $OpenCodeRoot
-}
-
-function New-DevKitGeneratedOpenClaude {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][string]$EngineRoot,
-        [Parameter(Mandatory = $true)]$Config
-    )
-
-    $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot
-    $OpenClaudeRoot = Join-Path $GeneratedRoot 'openclaude'
-    Clear-DevKitGeneratedDirectory -Path $OpenClaudeRoot
-
-    $AgentsTarget = Join-Path $OpenClaudeRoot 'agents'
-    New-Item -ItemType Directory -Path $AgentsTarget -Force | Out-Null
-    Add-DevKitGeneratedAgentDefinitionLinks `
-        -SourceRoot (Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot) `
-        -TargetDirectory $AgentsTarget `
-        -DefinitionName 'AGENT.openclaude.md'
-
-    $SkillsTarget = Join-Path $OpenClaudeRoot 'skills'
-    New-Item -ItemType Directory -Path $SkillsTarget -Force | Out-Null
-    Add-DevKitProjectSkillItems -ProjectRoot $ProjectRoot -TargetDirectory $SkillsTarget
-
-    $RoutingSource = Join-Path $EngineRoot 'templates/openclaude/settings.routing.example.json'
-    if (Test-Path -LiteralPath $RoutingSource -PathType Leaf) {
-        Copy-Item -LiteralPath $RoutingSource -Destination (Join-Path $OpenClaudeRoot 'settings.routing.example.json') -Force
-    }
-
-    return $OpenClaudeRoot
 }
 
 function New-DevKitGeneratedSecrets {

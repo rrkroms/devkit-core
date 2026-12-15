@@ -26,9 +26,12 @@ function Invoke-DevKitSetup {
     }
 
     $WorkspaceRoot = Get-DevKitWorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
-    $Tools = Get-DevKitTools -Config $Config
-    $OpenCodeEnabled = [bool](Get-DevKitProperty -Object $Tools -Name 'opencode' -Default $true)
-    $OpenClaudeEnabled = [bool](Get-DevKitProperty -Object $Tools -Name 'openclaude' -Default $false)
+    $ToolRegistry = Read-DevKitToolRegistry -EngineRoot $EngineRoot
+    $Tools = @(Get-DevKitResolvedTools -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config -Registry $ToolRegistry)
+    $RealToolRoots = @(Get-DevKitRealToolRootTools -Tools $Tools)
+    foreach ($Tool in $RealToolRoots) {
+        Assert-DevKitPathNotTracked -Path $Tool.RootPath
+    }
     $GitSettings = Get-DevKitProjectGitSettings -Config $Config -ConfigPath $ConfigPath
     $ProjectGitRoot = Get-DevKitProjectGitRoot -ProjectRoot $ProjectRoot
     $ProjectGitExists = Test-DevKitProjectGitRepository -ProjectRoot $ProjectRoot
@@ -39,14 +42,23 @@ function Invoke-DevKitSetup {
         Write-Host "  Config:    $ConfigPath"
         Write-Host "  Engine:    $EngineRoot ($EngineVersion)"
         Write-Host "  Workspace: $WorkspaceRoot"
-        Write-Host "  OpenCode:  $OpenCodeEnabled"
-        Write-Host "  OpenClaude:$OpenClaudeEnabled"
+        foreach ($Tool in $Tools) {
+            Write-Host ("  Tool:      {0} enabled={1} root={2}" -f $Tool.id, $Tool.Enabled, $Tool.rootLink)
+        }
+        foreach ($Tool in $RealToolRoots) {
+            Write-Host "  Migration required: $($Tool.RootPath) -> .devkit/profile/tools/$($Tool.id) (use -Force)"
+        }
         Write-Host "  DevKit Git:$ProjectGitRoot (mode: $($GitSettings.Mode), initialized: $ProjectGitExists)"
         Write-Host "  Generated: $(Join-Path $ProjectRoot '.devkit/generated')"
         $SkillCatalog = Read-DevKitSkillCatalog -Path (Get-DevKitSkillCatalogPath -EngineRoot $EngineRoot)
         $MandatorySkills = @($SkillCatalog.skills | Where-Object { $_.install -eq 'mandatory' })
         Write-Host "  Skills:    $($MandatorySkills.Count) mandatory"
         return
+    }
+
+    if ($RealToolRoots.Count -gt 0) {
+        $RootList = (@($RealToolRoots | ForEach-Object { $_.RootPath }) -join ', ')
+        throw (New-DevKitExitException -ExitCode 4 -Message "Migration is required for real tool directories before setup can continue: $RootList. No files were changed.")
     }
 
     $SkillSummary = Install-DevKitMandatorySkills -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
@@ -64,15 +76,9 @@ function Invoke-DevKitSetup {
         Remove-DevKitPath -Path $LegacyAgentContextRoot
     }
     $GeneratedSecrets = New-DevKitGeneratedSecrets -ProjectRoot $ProjectRoot -Config $Config
-
-    $OpenCodeRoot = $null
-    if ($OpenCodeEnabled) {
-        $OpenCodeRoot = New-DevKitGeneratedOpenCode -ProjectRoot $ProjectRoot -WorkspaceRoot $WorkspaceRoot -EngineRoot $EngineRoot -Config $Config
-    }
-    $OpenClaudeRoot = $null
-    if ($OpenClaudeEnabled) {
-        $OpenClaudeRoot = New-DevKitGeneratedOpenClaude -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
-    }
+    $GeneratedSkills = New-DevKitGeneratedSharedSkills -ProjectRoot $ProjectRoot
+    $GeneratedTools = @(New-DevKitGeneratedTools -ProjectRoot $ProjectRoot -WorkspaceRoot $WorkspaceRoot -Config $Config -Tools $Tools)
+    $GeneratedToolRegistry = New-DevKitGeneratedToolRegistry -ProjectRoot $ProjectRoot -Tools $Tools
 
     $LinkResults = @()
 
@@ -80,12 +86,10 @@ function Invoke-DevKitSetup {
     if ($GeneratedContext) {
         $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot 'WORKSPACE_CONTEXT.md') -TargetPath $GeneratedContext -Kind File -AllowCopy -Force:$Force
     }
-    if ($OpenCodeEnabled -and $OpenCodeRoot) {
-        $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot '.opencode') -TargetPath $OpenCodeRoot -Kind Directory -Force:$Force
+    foreach ($Tool in $GeneratedTools) {
+        $LinkResults += Set-DevKitGeneratedToolRoot -Tool $Tool -ProjectRoot $ProjectRoot -Force:$Force
     }
-    if ($OpenClaudeEnabled -and $OpenClaudeRoot) {
-        $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot '.openclaude') -TargetPath $OpenClaudeRoot -Kind Directory -Force:$Force
-    }
+    Remove-DevKitStaleToolLayout -ProjectRoot $ProjectRoot -Tools $Tools
 
     $RepositoryExcludes = @{}
     $RepositoryPaths = @()
@@ -144,11 +148,8 @@ function Invoke-DevKitSetup {
     if ($GeneratedContext) {
         $RootExcludes += '/WORKSPACE_CONTEXT.md'
     }
-    if ($OpenCodeEnabled) {
-        $RootExcludes += '/.opencode'
-    }
-    if ($OpenClaudeEnabled) {
-        $RootExcludes += '/.openclaude'
+    foreach ($Tool in @($Tools | Where-Object { $_.Enabled })) {
+        $RootExcludes += '/' + [string]$Tool.rootLink
     }
 
     $PrivateData = Get-DevKitPrivateData -Config $Config
@@ -285,11 +286,10 @@ function Invoke-DevKitSetup {
         Write-Host "  Context:      $GeneratedContext"
     }
     Write-Host "  Agent folders: $GeneratedAgentsRoot"
-    if ($OpenCodeRoot) {
-        Write-Host "  OpenCode:     $OpenCodeRoot"
-    }
-    if ($OpenClaudeRoot) {
-        Write-Host "  OpenClaude:   $OpenClaudeRoot"
+    Write-Host "  Shared skills: $GeneratedSkills"
+    Write-Host "  Tool registry: $GeneratedToolRegistry"
+    foreach ($Tool in $GeneratedTools) {
+        Write-Host ("  Tool:         {0} -> {1}" -f $Tool.id, $Tool.GeneratedPath)
     }
     Write-Host ("  Skills:       {0} installed, {1} up to date" -f $SkillSummary.Installed, $SkillSummary.Skipped)
     if ($GeneratedSecrets) {
