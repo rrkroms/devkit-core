@@ -116,13 +116,14 @@ the packaged registry and config on every setup, so editing it cannot change the
 next result.
 
 The OpenCode config selects `project-devkit` as `default_agent`. The OpenCode
-directory contains the engine OpenCode definitions plus project agents from
-`.devkit/profile/agents/`; the OpenClaude directory uses only the engine
-`AGENT.openclaude.md` definitions. The canonical
-`.devkit/generated/skills/` tree links installed `.devkit/skills/<id>/` trees
-and project-authored skills from `.devkit/profile/skills/`. Each tool's `skills`
-entry links that shared tree, or falls back to a complete copy that `validate`
-compares by relative path and file hash.
+directory contains the engine OpenCode definitions, neutral project agents from
+`.devkit/profile/agents/` and OpenCode overlay agents. The OpenClaude directory
+uses the engine `AGENT.openclaude.md` definitions plus OpenClaude overlay agents;
+overlay agents never cross tools. The canonical `.devkit/generated/skills/`
+tree links installed `.devkit/skills/<id>/` trees, neutral skills from
+`.devkit/profile/skills/` and skills from enabled tool overlays. Each tool's
+`skills` entry links that shared tree, or falls back to a complete copy that
+`validate` compares by relative path and file hash.
 
 `agents/` holds the generated definition variants and on-demand task
 procedures. The always-loaded agent definition routes to each context file; it
@@ -140,11 +141,10 @@ WORKSPACE_CONTEXT.md   -> .devkit/generated/WORKSPACE_CONTEXT.md
 ```
 
 A root tool link that already resolves inside `.devkit/generated/` is managed
-and retargets without `-Force`. Other existing links require `-Force`. A real
-enabled tool directory stops setup before generation with a migration-required
-error; cleanup never deletes a real user-owned tool directory. Disabled managed
-links and stale generated tool folders are removed after enabled replacements
-have been generated.
+and retargets without `-Force`. Other existing links require `-Force`. Cleanup
+never deletes a real user-owned tool directory. Disabled managed links and stale
+generated tool folders are removed after enabled replacements have been
+generated.
 
 Each configured repository gets `AGENTS.md` -> its profile.
 
@@ -153,6 +153,57 @@ not a copy: files and subfolders created inside the target are immediately
 visible in the source. A `manage` folder is checked in place and is not linked.
 When `exclude` is true, the target is added to the nearest Git repository's
 local `.git/info/exclude`.
+
+### Existing tool-folder migration
+
+A real `.opencode` or `.openclaude` directory for an enabled tool is not replaced
+silently. `setup -DryRun` reports the planned migration and changes nothing.
+Without `-Force`, setup stops before installing skills or generating files and
+prints the command to approve the migration:
+
+```powershell
+devkit setup -Path C:\dev\my-project -Force
+```
+
+Before migration, the real folder must not be tracked by its parent project or
+by the project DevKit repository. If it is tracked, untrack it with the reported
+`git rm --cached` step first. An existing
+`.devkit/profile/tools/<tool-id>/` destination is never merged or overwritten;
+move it aside or resolve it before rerunning.
+
+Migration is staged:
+
+1. Copy the complete original folder into `.devkit/backups/`.
+2. Build a staging overlay. Skip links into `.devkit/generated/`,
+   `.devkit/skills/` or `.devkit/profile/`, and skip byte-identical generated
+   agents and skills. Config files are copied by effective content even when
+   linked into those trees. Preserve all other user entries.
+3. Promote the new overlay and generate the replacement while the real root is
+   still usable. Validate the content, create and verify a temporary root link,
+   then move the original into the backup and activate the link.
+4. Validate the swapped root. On failure, remove the temporary link and new
+   overlay and restore the original real folder. Backups are retained.
+
+The persistent overlay is local-only. Setup adds `/profile/tools/` to the
+project DevKit `.gitignore` and never stages it. Later setup runs use the overlay
+as input without another migration or backup.
+
+Overlay behavior:
+
+- `agents/*.md` is scoped to the owning tool. An identical duplicate collapses;
+  a different definition with the same ID stops setup. Nested directories are
+  preserved but not linked or reported as agents by the tools.
+- `skills/<id>/` joins the shared canonical skills tree for every enabled tool.
+  Installed skills are the base, neutral profile skills retain their override
+  order, and enabled overlays follow. Different content for one ID is a
+  conflict; identical duplicates collapse. Disabled overlays contribute
+  nothing.
+- An overlay `opencode.json` is the OpenCode config base. Unrelated settings and
+  permissions are preserved, managed rules are reapplied, and `default_agent`
+  stays `project-devkit`. Copy-adapter configs are copied verbatim.
+- Remaining entries, including `command/` and `plugins/`, are linked into the
+  generated tool folder with the normal verified-copy fallback. A collision
+  with a DevKit-managed entry stops setup.
 
 ## `validate`
 
@@ -174,7 +225,10 @@ Validation fails when:
   version.
 - The generated tool registry is missing or stale, a legacy or disabled tool
   folder remains, or a tool agents tree contains nested content.
-- A shared skills fallback copy differs from the canonical tree.
+- A shared skills fallback copy differs from the canonical tree, or enabled
+  overlays contain conflicting agent or skill IDs.
+- An overlay agent, config or arbitrary entry is missing or stale, or the
+  local-only `profile/tools/` tree is tracked.
 - A generated OpenCode config is missing the default agent, the `.env` deny or
   the private-data permission rules.
 - A mandatory skill is missing, has drift, or is not in the expected state.

@@ -69,6 +69,44 @@ devkit setup -Path C:\dev\my-project -Force
 The old path is copied to `.devkit/backups/<timestamp>-<id>` in the project.
 For links, the backup records the link path and target in `links.txt`.
 
+## A real tool folder requires migration
+
+An enabled real `.opencode` or `.openclaude` directory is user input, not
+disposable generated output. Review the planned change without modifying it:
+
+```powershell
+devkit setup -Path C:\dev\my-project -DryRun
+```
+
+Then approve the staged migration explicitly:
+
+```powershell
+devkit setup -Path C:\dev\my-project -Force
+```
+
+Without `-Force`, setup stops before changing files. If the folder is tracked,
+untrack it with the reported `git rm --cached` command first. Migration backs up
+the complete folder, preserves user content in
+`.devkit/profile/tools/<tool-id>/`, validates a temporary replacement link and
+then swaps the root. A failure removes the new overlay and restores the original
+real folder. Retained backups are under `.devkit/backups/`.
+
+An existing overlay destination is never merged or overwritten. Move
+`.devkit/profile/tools/<tool-id>/` aside or reconcile it before rerunning. The
+overlay is local-only and must stay ignored by `/profile/tools/`.
+
+## Overlay agent or skill conflicts
+
+An overlay agent may not replace a different definition with the same filename,
+and an overlay skill may not replace different content with the same ID. Setup
+stops instead of choosing a silent override. Keep only one source, or make the
+duplicates byte-identical so they collapse safely.
+
+Overlay agents belong only to their owning tool. Overlay skills are shared by
+all enabled tools, so two tools cannot provide different content for one skill
+ID. A disabled tool's overlay remains on disk but does not contribute agents or
+skills. See `docs/COMMANDS.md` for config and arbitrary-entry preservation.
+
 ## Config expects a different engine version
 
 `init` and `update` record the running runtime version. A project whose config
@@ -109,9 +147,11 @@ editing the config, the profile, the context or the engine.
 ## Files added to `.opencode` or `.openclaude` disappeared
 
 Those directories are generated output. `setup` removes and rebuilds them, so
-direct edits are lost. Add agents under `.devkit/profile/agents/` and skills
-under `.devkit/profile/skills/` instead; `setup` links them into both tool
-directories.
+direct edits are lost. Put persistent tool-specific agents, skills, config and
+other entries under `.devkit/profile/tools/<tool-id>/`. Neutral
+`.devkit/profile/agents/*.md` files remain OpenCode-only; neutral skills under
+`.devkit/profile/skills/` and enabled tool-overlay skills are shared. Existing
+real tool folders can be migrated with `devkit setup -Force` as described above.
 
 ## Mandatory skill is not ready or has drift
 

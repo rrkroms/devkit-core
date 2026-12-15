@@ -130,8 +130,9 @@ edits the config first.
 1. Read and validate `.devkit/config.json`.
 2. Resolve the engine, workspace and generated roots. Read the packaged
    `templates/tools.json`, apply explicit `tools.<id>` config overrides and
-   refuse an enabled unknown tool ID. A real enabled tool root stops before any
-   change with a migration-required error.
+   refuse an enabled unknown tool ID. A real enabled tool root requires an
+   explicit `-Force` migration into `.devkit/profile/tools/<id>/`; without it,
+   setup stops before any change and prints the migration command.
 3. Install every `mandatory` skill from the engine catalogue.
 4. Ensure `.devkit` is a valid Git repository and restore its `.gitignore`.
 5. Create the workspace root when configured.
@@ -141,25 +142,33 @@ edits the config first.
 8. Clear and rewrite `.devkit/generated/agents/` from the canonical
    `templates/agents/<agent>/` folders, including generated task context, and
    remove the legacy `.devkit/generated/agent-context/` tree.
-9. Build `.devkit/generated/skills/` from installed skills, then neutral profile
-   skills with their existing override order.
-10. Generate each enabled `.devkit/generated/tools/<id>/` from the registry:
-    named config adapter, top-level links or identical copies of its definition
-    variant, and one link or verified copy of the shared skills tree.
-11. Write `.devkit/generated/tools.json` as output only, then link the generated
+9. Back up and stage each approved real tool folder into its local-only profile
+   overlay. Skip managed links and byte-identical generated agents or skills,
+   but copy effective config content. Promote the staged overlay for this
+   attempt; a later failure removes it and restores the original root.
+10. Build `.devkit/generated/skills/` from installed skills, then neutral profile
+    skills with their existing override order. Enabled tool overlays join only
+    with byte-identical duplicates; conflicting content stops before the tree is
+    cleared. Disabled overlays do not contribute.
+11. Generate each enabled `.devkit/generated/tools/<id>/` from the registry:
+    named config adapter, canonical and tool-scoped overlay agents, arbitrary
+    overlay entries, and one link or verified copy of the shared skills tree.
+    Validate the replacement, verify a temporary root link, move the original
+    into the backup and activate the link.
+12. Write `.devkit/generated/tools.json` as output only, then link the generated
     files and tool directories into the workspace root. A root link already
     resolving inside `.devkit/generated/` is retargeted without `-Force`; other
     existing links still require it.
-12. Remove stale generated tool folders, disabled managed root links and the old
+13. Remove stale generated tool folders, disabled managed root links and the old
     generated `opencode/` and `openclaude/` layout. Real disabled tool folders
     are left untouched.
-13. Verify configured repositories and link each repository profile as
+14. Verify configured repositories and link each repository profile as
     `AGENTS.md`.
-14. Link private docs and datasets and add their targets to local excludes.
-15. Link each configured `link` folder at its target, validate each `manage`
+15. Link private docs and datasets and add their targets to local excludes.
+16. Link each configured `link` folder at its target, validate each `manage`
     target, and add the target to the nearest Git exclude when requested.
-16. Write `.devkit/state.json` with the config hash.
-17. Run validation unless `-SkipValidate` is set.
+17. Write `.devkit/state.json` with the config hash.
+18. Run validation unless `-SkipValidate` is set.
 
 Generated directories are rebuilt on every `setup`. Links and regular files that
 already match are left unchanged. Installed skill content is reproducible;
@@ -196,9 +205,10 @@ validation failure exits with `2`.
 ├── profile/                # tracked
 │   ├── AGENTS.md
 │   ├── CONTEXT.md
-│   ├── agents/             # optional project agents
-│   ├── skills/             # optional project skills
-│   └── repos/<id>/AGENTS.md
+│   ├── agents/             # optional neutral agents, OpenCode-only
+│   ├── skills/             # optional neutral project skills
+│   ├── repos/<id>/AGENTS.md
+│   └── tools/<id>/         # ignored local-only tool overlays
 ├── private/                # tracked private project data
 ├── skills/                 # installed catalog skills
 │   ├── <id>/               # ignored, reproducible
@@ -234,11 +244,23 @@ The canonical `.devkit/generated/skills/` tree links the installed
 `.devkit/profile/skills/` trees. Every enabled tool's `skills` entry links that
 one tree, with a complete-copy fallback validated by relative paths and file
 hashes. The engine's `templates/skills/` directory holds only the catalogue, so
-it is not linked. `templates/tools.json` is the packaged source of tool
-structure; `.devkit/generated/tools.json` is disposable output and never drives
-generation. Source templates and the RMS package contain regular files, not
-links. Generated links use normalized absolute targets, so moving a project
-requires rerunning `devkit setup`.
+it is not linked. Enabled tool overlays under `.devkit/profile/tools/<id>/`
+join the same canonical tree. Two different sources for one skill ID conflict;
+identical duplicates collapse. A disabled tool's overlay remains on disk but
+contributes nothing.
+
+Overlay agents are tool-scoped and never inferred to be cross-tool compatible.
+Neutral `.devkit/profile/agents/*.md` files retain their OpenCode-only behavior.
+Nested overlay agent directories are preserved but not linked for discovery.
+Other overlay entries, such as `command/` or `plugins/`, are linked into the
+owning generated tool folder. The overlay is local-only and ignored through
+`/profile/tools/`; it is never staged or committed by setup.
+
+`templates/tools.json` is the packaged source of tool structure;
+`.devkit/generated/tools.json` is disposable output and never drives generation.
+Source templates and the RMS package contain regular files, not links. Generated
+links use normalized absolute targets, so moving a project requires rerunning
+`devkit setup`.
 
 Always-loaded context is the generated `AGENTS.md` and the selected agent
 definition. Longer task procedures live one file per task area under

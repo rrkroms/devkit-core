@@ -70,6 +70,7 @@
     Write-Check -Condition ($PlainIgnore -match '(?m)^/engine/\r?$') -Message 'project DevKit .gitignore excludes engine'
     Write-Check -Condition ($PlainIgnore -match '(?m)^/generated/\r?$') -Message 'project DevKit .gitignore excludes generated'
     Write-Check -Condition ($PlainIgnore -match '(?m)^/reports/git\.log\r?$') -Message 'project DevKit .gitignore excludes the Git audit log'
+    Write-Check -Condition ($PlainIgnore -match '(?m)^/profile/tools/\r?$') -Message 'project DevKit .gitignore excludes local tool overlays'
     Write-Check -Condition ($PlainIgnore -notmatch '(?m)^/reports/\*\.md\r?$') -Message 'project DevKit .gitignore keeps reports tracked'
 
     $Validate = Invoke-DevKit -Arguments @('validate', '-Path', $Plain)
@@ -384,10 +385,13 @@ description: Project-authored skill fixture.
     $MigrationNoForce = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationGuardProject)
     Write-Check -Condition ($MigrationNoForce.ExitCode -eq 4) -Message 'setup refuses a real tool folder without migration'
     Write-Check -Condition ($MigrationNoForce.Output -match 'Migration is required') -Message 'real tool folder error explains that migration is required'
-    $MigrationForcePhase = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationGuardProject, '-Force')
-    Write-Check -Condition ($MigrationForcePhase.ExitCode -eq 4) -Message 'registry phase never replaces a real tool folder with -Force'
-    Assert-Content -Path $MigrationGuardFile -Pattern 'user tool content' -Label 'real tool folder remains usable after refused setup'
     Assert-NoPath -Path (Join-Path $MigrationGuardProject '.devkit/generated') -Label 'migration refusal happens before generation'
+    $MigrationForcePhase = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationGuardProject, '-Force')
+    Write-Check -Condition ($MigrationForcePhase.ExitCode -eq 0) -Message "setup -Force migrates a real tool folder: $($MigrationForcePhase.Output)"
+    Assert-Content -Path (Join-Path $MigrationGuardProject '.devkit/profile/tools/opencode/keep.txt') -Pattern 'user tool content' -Label 'migration preserves real tool content in the overlay'
+    $MigratedGuardTarget = Get-DevKitLinkTarget -Path $MigrationGuardRoot
+    Write-Check -Condition (Test-DevKitSamePath -FirstPath $MigratedGuardTarget -SecondPath (Join-Path $MigrationGuardProject '.devkit/generated/tools/opencode')) -Message 'migrated real root becomes a managed tool link'
+    Assert-Path -Path (Join-Path $MigrationGuardProject '.devkit/generated/tools/opencode/keep.txt') -Label 'migrated arbitrary file is exposed in the generated tool folder'
 
     $OldGeneratedOpenCode = Join-Path $Plain '.devkit/generated/opencode'
     New-Item -ItemType Directory -Path $OldGeneratedOpenCode -Force | Out-Null
@@ -480,6 +484,254 @@ description: Project-authored skill fixture.
     $DirectoryCopyRepair = Invoke-DevKit -Arguments @('setup', '-Path', $DirectoryCopyProject)
     Write-Check -Condition ($DirectoryCopyRepair.ExitCode -eq 0) -Message 'setup repairs a drifted skills fallback copy'
     Assert-NoPath -Path (Join-Path $DirectoryCopyProject '.devkit/generated/tools/opencode/skills/copy-only.txt') -Label 'skills fallback drift removed'
+
+    Write-Host ''
+    Write-Host 'Test: existing tool folder migration' -ForegroundColor Cyan
+    $MigrationProject = Join-Path $TestRoot 'migration-project'
+    $MigrationInit = Invoke-DevKit -Arguments @('init', '-Path', $MigrationProject, '-ProjectId', 'migration-project', '-OpenClaude')
+    Write-Check -Condition ($MigrationInit.ExitCode -eq 0) -Message 'migration fixture initializes both tools'
+    $MigrationInitialSetup = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject)
+    Write-Check -Condition ($MigrationInitialSetup.ExitCode -eq 0) -Message 'migration fixture starts from a valid generated layout'
+
+    $MigrationGeneratedOpenCodeConfig = Join-Path $MigrationProject '.devkit/generated/tools/opencode/opencode.json'
+    $MigrationOpenCodeConfig = [System.IO.File]::ReadAllText($MigrationGeneratedOpenCodeConfig) | ConvertFrom-Json
+    $MigrationOpenCodeConfig | Add-Member -NotePropertyName 'theme' -NotePropertyValue 'migration-theme'
+    $MigrationOpenCodeConfig | Add-Member -NotePropertyName 'customSetting' -NotePropertyValue 'preserve-opencode'
+    Write-DevKitTextFile -Path $MigrationGeneratedOpenCodeConfig -Content (($MigrationOpenCodeConfig | ConvertTo-Json -Depth 20) + [Environment]::NewLine)
+    $MigrationGeneratedOpenClaudeConfig = Join-Path $MigrationProject '.devkit/generated/tools/openclaude/settings.routing.example.json'
+    $MigrationOpenClaudeConfig = [System.IO.File]::ReadAllText($MigrationGeneratedOpenClaudeConfig) | ConvertFrom-Json
+    $MigrationOpenClaudeConfig | Add-Member -NotePropertyName 'customSetting' -NotePropertyValue 'preserve-openclaude'
+    Write-DevKitTextFile -Path $MigrationGeneratedOpenClaudeConfig -Content (($MigrationOpenClaudeConfig | ConvertTo-Json -Depth 20) + [Environment]::NewLine)
+
+    $MigrationOpenCodeRoot = Join-Path $MigrationProject '.opencode'
+    $MigrationOpenClaudeRoot = Join-Path $MigrationProject '.openclaude'
+    Remove-DevKitLinkPath -Path $MigrationOpenCodeRoot
+    Remove-DevKitLinkPath -Path $MigrationOpenClaudeRoot
+    New-Item -ItemType Directory -Path $MigrationOpenCodeRoot -Force | Out-Null
+    New-Item -ItemType Directory -Path $MigrationOpenClaudeRoot -Force | Out-Null
+    $null = New-DevKitFileLink -LinkPath (Join-Path $MigrationOpenCodeRoot 'opencode.json') -TargetPath $MigrationGeneratedOpenCodeConfig
+    Copy-Item -LiteralPath $MigrationGeneratedOpenClaudeConfig -Destination (Join-Path $MigrationOpenClaudeRoot 'settings.routing.example.json') -Force
+
+    Write-DevKitTextFile -Path (Join-Path $MigrationOpenCodeRoot 'agents/custom-agent.md') -Content @'
+---
+description: Migrated custom OpenCode agent.
+mode: subagent
+---
+
+# Custom OpenCode agent
+'@
+    Write-DevKitTextFile -Path (Join-Path $MigrationOpenClaudeRoot 'agents/claude-agent.md') -Content @'
+---
+name: claude-agent
+description: Migrated custom OpenClaude agent.
+---
+
+# Custom OpenClaude agent
+'@
+    Copy-Item -LiteralPath (Join-Path $MigrationProject '.devkit/generated/agents/project-devkit/AGENT.md') -Destination (Join-Path $MigrationOpenCodeRoot 'agents/project-devkit.md') -Force
+    $null = New-DevKitFileLink -LinkPath (Join-Path $MigrationOpenCodeRoot 'agents/managed-agent.md') -TargetPath (Join-Path $MigrationProject '.devkit/generated/agents/researcher/AGENT.md')
+    Write-DevKitTextFile -Path (Join-Path $MigrationOpenCodeRoot 'agents/nested/task.md') -Content ('nested user agent content' + [Environment]::NewLine)
+
+    Copy-Item -LiteralPath (Join-Path $MigrationProject '.devkit/skills/fixture-skill') -Destination (Join-Path $MigrationOpenCodeRoot 'skills/fixture-skill') -Recurse -Force
+    Write-DevKitTextFile -Path (Join-Path $MigrationOpenCodeRoot 'skills/custom-skill/SKILL.md') -Content @'
+---
+name: custom-skill
+description: Migrated shared custom skill.
+---
+
+# Migrated custom skill
+'@
+    Write-DevKitTextFile -Path (Join-Path $MigrationOpenClaudeRoot 'skills/claude-skill/SKILL.md') -Content @'
+---
+name: claude-skill
+description: Migrated OpenClaude overlay skill shared by design.
+---
+
+# OpenClaude overlay skill
+'@
+    $null = New-DevKitDirectoryLink -LinkPath (Join-Path $MigrationOpenCodeRoot 'skills/managed-skill') -TargetPath (Join-Path $MigrationProject '.devkit/generated/skills/fixture-skill')
+    Write-DevKitTextFile -Path (Join-Path $MigrationOpenCodeRoot 'command/custom.cmd') -Content ('@echo migrated command' + [Environment]::NewLine)
+    Write-DevKitTextFile -Path (Join-Path $MigrationOpenCodeRoot 'plugins/custom.txt') -Content ('migrated plugin content' + [Environment]::NewLine)
+
+    $MigrationWithoutForce = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject)
+    Write-Check -Condition ($MigrationWithoutForce.ExitCode -eq 4) -Message 'real-folder migration requires explicit -Force'
+    Write-Check -Condition ($MigrationWithoutForce.Output -match 'devkit setup -Path.*-Force') -Message 'migration refusal prints the force command'
+    Assert-NoPath -Path (Join-Path $MigrationProject '.devkit/profile/tools/opencode') -Label 'unapproved OpenCode overlay absent'
+    Assert-NoPath -Path (Join-Path $MigrationProject '.devkit/profile/tools/openclaude') -Label 'unapproved OpenClaude overlay absent'
+    Assert-Path -Path (Join-Path $MigrationOpenCodeRoot 'command/custom.cmd') -Label 'real root remains usable without -Force'
+
+    $MigrateBoth = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject, '-Force')
+    Write-Check -Condition ($MigrateBoth.ExitCode -eq 0) -Message "staged migration succeeds for both tools: $($MigrateBoth.Output)"
+    foreach ($ToolId in @('opencode', 'openclaude')) {
+        $MigratedRoot = Get-Item -LiteralPath (Join-Path $MigrationProject ".$ToolId") -Force
+        Write-Check -Condition (Test-DevKitIsLink -Item $MigratedRoot) -Message "$ToolId real root is replaced by a link"
+        $MigratedTarget = Get-DevKitLinkTarget -Path $MigratedRoot.FullName
+        Write-Check -Condition (Test-DevKitSamePath -FirstPath $MigratedTarget -SecondPath (Join-Path $MigrationProject ".devkit/generated/tools/$ToolId")) -Message "$ToolId migrated root targets its generated tool folder"
+    }
+    $OpenCodeOverlay = Join-Path $MigrationProject '.devkit/profile/tools/opencode'
+    $OpenClaudeOverlay = Join-Path $MigrationProject '.devkit/profile/tools/openclaude'
+    Assert-Content -Path (Join-Path $OpenCodeOverlay 'agents/custom-agent.md') -Pattern 'Custom OpenCode agent' -Label 'custom OpenCode agent preserved in overlay'
+    Assert-Content -Path (Join-Path $OpenClaudeOverlay 'agents/claude-agent.md') -Pattern 'Custom OpenClaude agent' -Label 'custom OpenClaude agent preserved in overlay'
+    Assert-Path -Path (Join-Path $MigrationProject '.opencode/agents/custom-agent.md') -Label 'custom OpenCode agent exposed to OpenCode'
+    Assert-NoPath -Path (Join-Path $MigrationProject '.openclaude/agents/custom-agent.md') -Label 'OpenCode overlay agent stays out of OpenClaude'
+    Assert-Path -Path (Join-Path $MigrationProject '.openclaude/agents/claude-agent.md') -Label 'custom OpenClaude agent exposed to OpenClaude'
+    Assert-NoPath -Path (Join-Path $MigrationProject '.opencode/agents/claude-agent.md') -Label 'OpenClaude overlay agent stays out of OpenCode'
+    Assert-NoPath -Path (Join-Path $OpenCodeOverlay 'agents/project-devkit.md') -Label 'byte-identical generated agent copy skipped'
+    Assert-NoPath -Path (Join-Path $OpenCodeOverlay 'agents/managed-agent.md') -Label 'managed agent link skipped'
+    Assert-NoPath -Path (Join-Path $OpenCodeOverlay 'skills/fixture-skill') -Label 'byte-identical installed skill copy skipped'
+    Assert-NoPath -Path (Join-Path $OpenCodeOverlay 'skills/managed-skill') -Label 'managed skill link skipped'
+    Assert-Path -Path (Join-Path $OpenCodeOverlay 'agents/nested/task.md') -Label 'nested overlay agent content preserved'
+    Assert-NoPath -Path (Join-Path $MigrationProject '.opencode/agents/nested') -Label 'nested overlay agent content is not linked for discovery'
+    foreach ($ToolId in @('opencode', 'openclaude')) {
+        Assert-Path -Path (Join-Path $MigrationProject ".$ToolId/skills/custom-skill/SKILL.md") -Label "OpenCode overlay skill shared with $ToolId"
+        Assert-Path -Path (Join-Path $MigrationProject ".$ToolId/skills/claude-skill/SKILL.md") -Label "OpenClaude overlay skill shared with $ToolId"
+    }
+    Assert-Content -Path (Join-Path $OpenCodeOverlay 'command/custom.cmd') -Pattern 'migrated command' -Label 'arbitrary command overlay preserved'
+    Assert-Path -Path (Join-Path $MigrationProject '.opencode/command/custom.cmd') -Label 'arbitrary command overlay exposed'
+    Assert-Content -Path (Join-Path $MigrationProject '.opencode/plugins/custom.txt') -Pattern 'migrated plugin content' -Label 'arbitrary plugin overlay exposed'
+    $MigratedOpenCodeConfig = [System.IO.File]::ReadAllText($MigrationGeneratedOpenCodeConfig) | ConvertFrom-Json
+    Write-Check -Condition ([string]$MigratedOpenCodeConfig.theme -eq 'migration-theme' -and [string]$MigratedOpenCodeConfig.customSetting -eq 'preserve-opencode') -Message 'linked effective OpenCode config content and custom settings survive migration'
+    Write-Check -Condition ([string]$MigratedOpenCodeConfig.default_agent -eq 'project-devkit') -Message 'migrated OpenCode config keeps the managed default agent'
+    $MigratedOpenClaudeConfig = [System.IO.File]::ReadAllText($MigrationGeneratedOpenClaudeConfig) | ConvertFrom-Json
+    Write-Check -Condition ([string]$MigratedOpenClaudeConfig.customSetting -eq 'preserve-openclaude') -Message 'copy-adapter overlay config preserves custom settings'
+    $MigrationIgnore = [System.IO.File]::ReadAllText((Join-Path $MigrationProject '.devkit/.gitignore'))
+    Write-Check -Condition ($MigrationIgnore -match '(?m)^/profile/tools/\r?$') -Message 'project DevKit ignore excludes profile tools'
+    $OverlayTracked = Invoke-TestGit -RepositoryPath (Join-Path $MigrationProject '.devkit') -Arguments @('ls-files', '--', 'profile/tools')
+    Write-Check -Condition ([string]::IsNullOrWhiteSpace(($OverlayTracked.Output -join ''))) -Message 'migration stages no overlay content for commit'
+    $OverlayIgnored = Invoke-TestGit -RepositoryPath (Join-Path $MigrationProject '.devkit') -Arguments @('check-ignore', '-q', '--', 'profile/tools/opencode')
+    Write-Check -Condition ($OverlayIgnored.ExitCode -eq 0) -Message 'profile tools overlay is ignored by the project DevKit repository'
+    $MigrationBackups = @(Get-ChildItem -LiteralPath (Join-Path $MigrationProject '.devkit/backups') -Recurse -File -Filter 'custom.cmd' -ErrorAction SilentlyContinue)
+    Write-Check -Condition ($MigrationBackups.Count -ge 1) -Message 'full backup retains the original arbitrary tool content'
+    $MigrationValidate = Invoke-DevKit -Arguments @('validate', '-Path', $MigrationProject)
+    Write-Check -Condition ($MigrationValidate.ExitCode -eq 0) -Message "validation passes after migration: $($MigrationValidate.Output)"
+    $BackupCountBeforeRerun = @(Get-ChildItem -LiteralPath (Join-Path $MigrationProject '.devkit/backups') -Directory -ErrorAction SilentlyContinue).Count
+    $MigrationRerun = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject)
+    Write-Check -Condition ($MigrationRerun.ExitCode -eq 0) -Message 'migration rerun is idempotent without -Force'
+    $BackupCountAfterRerun = @(Get-ChildItem -LiteralPath (Join-Path $MigrationProject '.devkit/backups') -Directory -ErrorAction SilentlyContinue).Count
+    Write-Check -Condition ($BackupCountAfterRerun -eq $BackupCountBeforeRerun) -Message 'idempotent rerun creates no migration backup'
+    Assert-Content -Path (Join-Path $OpenCodeOverlay 'agents/custom-agent.md') -Pattern 'Custom OpenCode agent' -Label 'idempotent rerun preserves the existing overlay'
+
+    Write-DevKitTextFile -Path (Join-Path $OpenClaudeOverlay 'agents/disabled-agent.md') -Content ('disabled overlay agent' + [Environment]::NewLine)
+    Write-DevKitTextFile -Path (Join-Path $OpenClaudeOverlay 'skills/disabled-skill/SKILL.md') -Content ('disabled overlay skill' + [Environment]::NewLine)
+    Set-TestConfig -Path (Join-Path $MigrationProject '.devkit/config.json') -Mutate {
+        param($Config)
+        $Config.tools.openclaude = $false
+    }
+    $DisabledOverlaySetup = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject)
+    Write-Check -Condition ($DisabledOverlaySetup.ExitCode -eq 0) -Message 'setup leaves a disabled tool overlay on disk'
+    Assert-Path -Path (Join-Path $OpenClaudeOverlay 'agents/disabled-agent.md') -Label 'disabled overlay agent remains on disk'
+    Assert-Path -Path (Join-Path $OpenClaudeOverlay 'skills/disabled-skill/SKILL.md') -Label 'disabled overlay skill remains on disk'
+    Assert-NoPath -Path (Join-Path $MigrationProject '.devkit/generated/skills/claude-skill') -Label 'disabled tool existing overlay skill does not contribute'
+    Assert-NoPath -Path (Join-Path $MigrationProject '.devkit/generated/skills/disabled-skill') -Label 'disabled tool new overlay skill does not contribute'
+    Assert-NoPath -Path (Join-Path $MigrationProject '.opencode/agents/claude-agent.md') -Label 'disabled tool overlay agent never crosses tools'
+    Assert-Path -Path (Join-Path $MigrationProject '.devkit/generated/skills/custom-skill/SKILL.md') -Label 'enabled tool overlay skill still contributes'
+    $DisabledOverlayValidate = Invoke-DevKit -Arguments @('validate', '-Path', $MigrationProject)
+    Write-Check -Condition ($DisabledOverlayValidate.ExitCode -eq 0) -Message 'validation passes with a disabled overlay preserved on disk'
+
+    Set-TestConfig -Path (Join-Path $MigrationProject '.devkit/config.json') -Mutate {
+        param($Config)
+        $Config.tools.openclaude = $true
+    }
+    $ReenabledOverlaySetup = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject)
+    Write-Check -Condition ($ReenabledOverlaySetup.ExitCode -eq 0) -Message 're-enabling a tool reassembles its overlay'
+    Assert-Path -Path (Join-Path $MigrationProject '.openclaude/agents/disabled-agent.md') -Label 're-enabled overlay agent is linked to its own tool'
+    Assert-NoPath -Path (Join-Path $MigrationProject '.opencode/agents/disabled-agent.md') -Label 're-enabled overlay agent remains tool-scoped'
+    Assert-Path -Path (Join-Path $MigrationProject '.devkit/generated/skills/disabled-skill/SKILL.md') -Label 're-enabled overlay skill joins the shared tree'
+
+    Write-DevKitTextFile -Path (Join-Path $OpenClaudeOverlay 'skills/custom-skill/SKILL.md') -Content ('conflicting custom skill' + [Environment]::NewLine)
+    $OverlaySkillConflict = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject)
+    Write-Check -Condition ($OverlaySkillConflict.ExitCode -ne 0) -Message 'different overlay content for one skill ID stops setup'
+    Write-Check -Condition ($OverlaySkillConflict.Output -match 'overlay skill.*conflicts') -Message 'overlay skill conflict identifies the problem'
+    Assert-Content -Path (Join-Path $MigrationProject '.devkit/generated/skills/custom-skill/SKILL.md') -Pattern 'Migrated custom skill' -Label 'skill conflict leaves the previous generated content usable'
+    Remove-DevKitPath -Path (Join-Path $OpenClaudeOverlay 'skills/custom-skill')
+    Copy-Item -LiteralPath (Join-Path $OpenCodeOverlay 'skills/custom-skill') -Destination (Join-Path $OpenClaudeOverlay 'skills/custom-skill') -Recurse -Force
+    $IdenticalOverlaySkills = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject)
+    Write-Check -Condition ($IdenticalOverlaySkills.ExitCode -eq 0) -Message 'identical duplicate overlay skills collapse safely'
+    $SharedCustomSkillTarget = Get-DevKitLinkTarget -Path (Join-Path $MigrationProject '.devkit/generated/skills/custom-skill')
+    Write-Check -Condition (Test-DevKitSamePath -FirstPath $SharedCustomSkillTarget -SecondPath (Join-Path $OpenCodeOverlay 'skills/custom-skill')) -Message 'identical skill duplicates retain the earlier winning source'
+    $IdenticalOverlayValidate = Invoke-DevKit -Arguments @('validate', '-Path', $MigrationProject)
+    Write-Check -Condition ($IdenticalOverlayValidate.ExitCode -eq 0) -Message 'validation passes with identical overlay skill duplicates'
+
+    Write-DevKitTextFile -Path (Join-Path $OpenClaudeOverlay 'skills/fixture-skill/SKILL.md') -Content ('conflicts with installed skill' + [Environment]::NewLine)
+    $InstalledSkillConflict = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject)
+    Write-Check -Condition ($InstalledSkillConflict.ExitCode -ne 0) -Message 'an overlay cannot silently replace a different installed skill'
+    Write-Check -Condition ($InstalledSkillConflict.Output -match 'fixture-skill.*conflicts|overlay skill.*conflicts') -Message 'installed skill conflict names the colliding ID'
+    Remove-DevKitPath -Path (Join-Path $OpenClaudeOverlay 'skills/fixture-skill')
+    $ConflictRepair = Invoke-DevKit -Arguments @('setup', '-Path', $MigrationProject)
+    Write-Check -Condition ($ConflictRepair.ExitCode -eq 0) -Message 'removing a conflicting overlay skill repairs setup'
+
+    Write-Host ''
+    Write-Host 'Test: migration conflicts and rollback' -ForegroundColor Cyan
+    $AgentConflictProject = Join-Path $TestRoot 'agent-conflict-project'
+    $AgentConflictInit = Invoke-DevKit -Arguments @('init', '-Path', $AgentConflictProject, '-ProjectId', 'agent-conflict-project')
+    Write-Check -Condition ($AgentConflictInit.ExitCode -eq 0) -Message 'agent conflict fixture initializes'
+    $AgentConflictSetup = Invoke-DevKit -Arguments @('setup', '-Path', $AgentConflictProject)
+    Write-Check -Condition ($AgentConflictSetup.ExitCode -eq 0) -Message 'agent conflict fixture starts from valid generated state'
+    $AgentConflictRoot = Join-Path $AgentConflictProject '.opencode'
+    Remove-DevKitLinkPath -Path $AgentConflictRoot
+    $AgentConflictFile = Join-Path $AgentConflictRoot 'agents/project-devkit.md'
+    Write-DevKitTextFile -Path $AgentConflictFile -Content ('conflicting project-devkit definition' + [Environment]::NewLine)
+    $AgentConflictMigration = Invoke-DevKit -Arguments @('setup', '-Path', $AgentConflictProject, '-Force')
+    Write-Check -Condition ($AgentConflictMigration.ExitCode -ne 0) -Message 'a conflicting migrated agent ID stops setup'
+    Write-Check -Condition ($AgentConflictMigration.Output -match 'overlay agent.*conflicts') -Message 'agent migration conflict identifies the collision'
+    Assert-Content -Path $AgentConflictFile -Pattern 'conflicting project-devkit definition' -Label 'agent conflict leaves the original real folder usable'
+    Assert-NoPath -Path (Join-Path $AgentConflictProject '.devkit/profile/tools/opencode') -Label 'failed agent migration removes its new overlay'
+    $AgentConflictTemp = @(Get-ChildItem -LiteralPath $AgentConflictProject -Force | Where-Object { $_.Name -like '.opencode.devkit-migration-*' })
+    Write-Check -Condition ($AgentConflictTemp.Count -eq 0) -Message 'failed agent migration leaves no temporary root link'
+
+    $RollbackProject = Join-Path $TestRoot 'migration-rollback-project'
+    $RollbackInit = Invoke-DevKit -Arguments @('init', '-Path', $RollbackProject, '-ProjectId', 'migration-rollback-project')
+    Write-Check -Condition ($RollbackInit.ExitCode -eq 0) -Message 'rollback fixture initializes'
+    $RollbackSetup = Invoke-DevKit -Arguments @('setup', '-Path', $RollbackProject)
+    Write-Check -Condition ($RollbackSetup.ExitCode -eq 0) -Message 'rollback fixture starts from valid generated state'
+    $RollbackRoot = Join-Path $RollbackProject '.opencode'
+    Remove-DevKitLinkPath -Path $RollbackRoot
+    $RollbackKeep = Join-Path $RollbackRoot 'keep.txt'
+    Write-DevKitTextFile -Path $RollbackKeep -Content ('original root after rollback' + [Environment]::NewLine)
+    $MigrationScriptPath = Join-Path $script:RuntimeRoot 'src/Lib/Migration.ps1'
+    $MigrationScriptText = [System.IO.File]::ReadAllText($MigrationScriptPath)
+    try {
+        $ModifiedMigration = $MigrationScriptText.Replace('    $Migration.RootMoved = $true', "    `$Migration.RootMoved = `$true" + [Environment]::NewLine + "    throw 'simulated post-move migration failure'")
+        Write-Check -Condition ($ModifiedMigration -ne $MigrationScriptText) -Message 'post-move migration failure injection applies'
+        Write-DevKitTextFile -Path $MigrationScriptPath -Content $ModifiedMigration
+        $FailedMigration = Invoke-DevKit -Arguments @('setup', '-Path', $RollbackProject, '-Force')
+        Write-Check -Condition ($FailedMigration.ExitCode -ne 0) -Message 'injected post-move failure stops migration'
+        Write-Check -Condition ($FailedMigration.Output -match 'simulated post-move migration failure') -Message 'post-move failure reports the injected cause'
+        $RollbackRootItem = Get-Item -LiteralPath $RollbackRoot -Force
+        Write-Check -Condition ($RollbackRootItem.PSIsContainer -and -not (Test-DevKitIsLink -Item $RollbackRootItem)) -Message 'rollback restores the original real root directory'
+        Assert-Content -Path $RollbackKeep -Pattern 'original root after rollback' -Label 'rollback leaves the original folder usable'
+        Assert-NoPath -Path (Join-Path $RollbackProject '.devkit/profile/tools/opencode') -Label 'rollback removes the overlay created by the failed migration'
+        $RollbackTemp = @(Get-ChildItem -LiteralPath $RollbackProject -Force | Where-Object { $_.Name -like '.opencode.devkit-migration-*' })
+        Write-Check -Condition ($RollbackTemp.Count -eq 0) -Message 'rollback removes the temporary root link'
+    }
+    finally {
+        Write-DevKitTextFile -Path $MigrationScriptPath -Content $MigrationScriptText
+    }
+    $RollbackRetry = Invoke-DevKit -Arguments @('setup', '-Path', $RollbackProject, '-Force')
+    Write-Check -Condition ($RollbackRetry.ExitCode -eq 0) -Message 'migration can be retried after a clean rollback'
+    $RollbackValidate = Invoke-DevKit -Arguments @('validate', '-Path', $RollbackProject)
+    Write-Check -Condition ($RollbackValidate.ExitCode -eq 0) -Message 'validation passes after rollback and retry'
+
+    $ExistingOverlayProject = Join-Path $TestRoot 'existing-overlay-project'
+    $ExistingOverlayInit = Invoke-DevKit -Arguments @('init', '-Path', $ExistingOverlayProject, '-ProjectId', 'existing-overlay-project')
+    Write-Check -Condition ($ExistingOverlayInit.ExitCode -eq 0) -Message 'existing overlay fixture initializes'
+    $ExistingOverlaySetup = Invoke-DevKit -Arguments @('setup', '-Path', $ExistingOverlayProject)
+    Write-Check -Condition ($ExistingOverlaySetup.ExitCode -eq 0) -Message 'existing overlay fixture starts from valid generated state'
+    $ExistingOverlayRoot = Join-Path $ExistingOverlayProject '.opencode'
+    Remove-DevKitLinkPath -Path $ExistingOverlayRoot
+    $ExistingOverlayRootFile = Join-Path $ExistingOverlayRoot 'keep.txt'
+    Write-DevKitTextFile -Path $ExistingOverlayRootFile -Content ('real root wins on destination conflict' + [Environment]::NewLine)
+    $ExistingOverlayPath = Join-Path $ExistingOverlayProject '.devkit/profile/tools/opencode'
+    $ExistingOverlayFile = Join-Path $ExistingOverlayPath 'existing.txt'
+    Write-DevKitTextFile -Path $ExistingOverlayFile -Content ('existing overlay is never merged' + [Environment]::NewLine)
+    $ExistingBackupCount = @(Get-ChildItem -LiteralPath (Join-Path $ExistingOverlayProject '.devkit/backups') -Directory -ErrorAction SilentlyContinue).Count
+    $ExistingOverlayMigration = Invoke-DevKit -Arguments @('setup', '-Path', $ExistingOverlayProject, '-Force')
+    Write-Check -Condition ($ExistingOverlayMigration.ExitCode -eq 4) -Message 'an existing overlay destination stops migration'
+    Write-Check -Condition ($ExistingOverlayMigration.Output -match 'Refusing to merge or overwrite') -Message 'existing overlay error explains the no-merge rule'
+    Assert-Content -Path $ExistingOverlayRootFile -Pattern 'real root wins on destination conflict' -Label 'existing destination refusal leaves the real root unchanged'
+    Assert-Content -Path $ExistingOverlayFile -Pattern 'existing overlay is never merged' -Label 'existing destination refusal leaves the overlay unchanged'
+    $ExistingBackupAfter = @(Get-ChildItem -LiteralPath (Join-Path $ExistingOverlayProject '.devkit/backups') -Directory -ErrorAction SilentlyContinue).Count
+    Write-Check -Condition ($ExistingBackupAfter -eq $ExistingBackupCount) -Message 'existing destination refusal happens before backup or migration changes'
 
     Write-Host ''
     Write-Host 'Test: skills' -ForegroundColor Cyan

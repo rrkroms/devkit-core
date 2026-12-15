@@ -74,6 +74,15 @@
   generation. Tool roots retarget to the new folders, stale generated folders
   and disabled managed links are cleaned without deleting real user folders,
   and shared-skills copy fallbacks are validated by whole-tree content hashes.
+- Added staged migration for existing real tool folders. `setup -DryRun`
+  reports the migration and plain `setup` refuses it with the exact `-Force`
+  command. Approved migration backs up the original, classifies managed and
+  byte-identical content, preserves effective config and arbitrary user entries
+  in local-only `.devkit/profile/tools/<id>/`, validates a temporary root link,
+  and restores the original on failure. Overlay agents stay tool-scoped;
+  enabled overlay skills join the shared tree with identical-duplicate
+  collapsing and conflict refusal. `/profile/tools/` is required to be ignored
+  and is never staged or committed by setup.
 
 ## 0.3.0
 

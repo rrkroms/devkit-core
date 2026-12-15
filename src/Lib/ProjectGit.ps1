@@ -85,7 +85,8 @@ function Get-DevKitProjectGitRequiredIgnores {
         '/reports/*.tmp',
         '/private/.staging/',
         '/private/*.tmp',
-        '/skills/*/'
+        '/skills/*/',
+        '/profile/tools/'
     )
 }
 
@@ -446,6 +447,7 @@ function Assert-DevKitProjectGitRepository {
     foreach ($Item in $Tracked.Output) {
         $Relative = ([string]$Item).Trim() -replace '\\', '/'
         if ($Relative -match '^(engine|generated|mounts|backups)(/|$)' -or
+            $Relative -match '^profile/tools(/|$)' -or
             $Relative -in @('state.json', 'config.local.json', 'reports/git.log') -or
             $Relative -match '^reports/.*\.tmp$') {
             throw "Project DevKit repository tracks an ignored path: '$Relative'. Remove it from Git and run devkit setup."

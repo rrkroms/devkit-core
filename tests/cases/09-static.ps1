@@ -45,6 +45,8 @@
     Write-Check -Condition ($DocText.Contains('.devkit/generated/tools.json')) -Message 'docs document the generated tool registry'
     Write-Check -Condition ($DocText.Contains('.devkit/generated/skills')) -Message 'docs document canonical shared skills'
     Write-Check -Condition ($DocText.Contains('templates/tools.json')) -Message 'docs document the packaged source tool registry'
+    Write-Check -Condition ($DocText.Contains('Existing tool-folder migration')) -Message 'docs document real tool-folder migration'
+    Write-Check -Condition ($DocText.Contains('/profile/tools/')) -Message 'docs document the local-only profile overlay ignore'
     Write-Check -Condition ($DocText.Contains('Always-loaded context')) -Message 'docs explain the always-loaded context boundary'
 
     $SourceToolRegistryPath = Join-Path $DevKitRoot 'templates/tools.json'

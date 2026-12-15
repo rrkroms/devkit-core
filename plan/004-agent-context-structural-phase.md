@@ -1,7 +1,6 @@
 # 004 - Agent context structural phase
 
-> Status: Approved structure; corrected after the tool-discovery, plan-merge and
-> safety reviews on 2026-12-14. Phases 1-2 complete; phase 3 pending.
+> Status: Complete. Phases 1-3 and final package/runtime verification passed.
 > Release: part of the owner-approved `0.4.0` scope. This phase keeps `VERSION`
 > and the package manifest at `0.4.0`; only the owner creates tags or pushes.
 > Baseline: `c80d2fb` (lean prompts and on-demand task context) and `f5a721a`
@@ -515,35 +514,35 @@ Confirm the expected agent IDs are present and no `<agent>/<topic>` or
 
 ## 10. Definition of done
 
-- [ ] `templates/agents/<agent>/` contains the correct definition variants and
+- [x] `templates/agents/<agent>/` contains the correct definition variants and
       agent-owned task-context files; the old loose definitions and
       `templates/agent-context/` are removed.
-- [ ] `.devkit/generated/agents/<agent>/` holds byte-identical definition
+- [x] `.devkit/generated/agents/<agent>/` holds byte-identical definition
       variants and the generated task-context form.
-- [ ] Both `project-devkit` definition variants route to
+- [x] Both `project-devkit` definition variants route to
       `.devkit/generated/agents/project-devkit/<topic>.md`; the project core
       uses that generated path and the core-maintainer rule uses the source
       `templates/agents/<agent>/<topic>.md` path.
-- [ ] Packaged `templates/tools.json` drives generic structural generation;
+- [x] Packaged `templates/tools.json` drives generic structural generation;
       `.devkit/generated/tools.json` is generated output only.
-- [ ] `tools/opencode/` and `tools/openclaude/` contain config plus their own
+- [x] `tools/opencode/` and `tools/openclaude/` contain config plus their own
       definition variants through links or verified copies, and access to the
       shared canonical skills tree.
-- [ ] No task-context or nested Markdown file appears in a tool `agents/` tree.
-- [ ] Root `.opencode` and `.openclaude` link to the new tool folders.
-- [ ] Disabled tools and the old generated layout leave no stale generated
+- [x] No task-context or nested Markdown file appears in a tool `agents/` tree.
+- [x] Root `.opencode` and `.openclaude` link to the new tool folders.
+- [x] Disabled tools and the old generated layout leave no stale generated
       folders or managed root links; real user-owned directories are never
       deleted during cleanup.
-- [ ] Existing real tool folders migrate through the staged `-Force` path to
+- [x] Existing real tool folders migrate through the staged `-Force` path to
       persistent profile overlays without losing user agents, skills or
       unrelated config settings; a failure leaves the original folder usable.
-- [ ] `.devkit/profile/tools/` is local-only, ignored by the project DevKit Git
+- [x] `.devkit/profile/tools/` is local-only, ignored by the project DevKit Git
       repository and never committed; overlay skills are shared by design while
       overlay agents stay tool-scoped.
-- [ ] Old managed root links retarget without `-Force`; other existing paths
+- [x] Old managed root links retarget without `-Force`; other existing paths
       still require it.
-- [ ] Source templates and the RMS package contain no symlinks.
-- [ ] The full suite passes, the `0.4.0` package is rebuilt and reinstalled, and
+- [x] Source templates and the RMS package contain no symlinks.
+- [x] The full suite passes, the `0.4.0` package is rebuilt and reinstalled, and
       a fresh project passes validation and the manual discovery smoke check.
 
 ## 11. Out of scope

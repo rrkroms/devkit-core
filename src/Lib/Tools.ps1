@@ -211,6 +211,7 @@ function Get-DevKitResolvedTools {
             GeneratedPath      = $GeneratedRoot
             ConfigTemplatePath = $ConfigTemplatePath
             ConfigTargetPath   = $ConfigTargetPath
+            OverlayPath        = Join-Path $ProjectRoot ('.devkit/profile/tools/' + [string]$Tool.id)
         }
     }
     return @($Resolved)
@@ -274,7 +275,8 @@ function New-DevKitGeneratedToolRegistry {
 function Get-DevKitCanonicalSkillSources {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)][string]$ProjectRoot
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [object[]]$Tools = @()
     )
 
     $Sources = @{}
@@ -301,6 +303,24 @@ function Get-DevKitCanonicalSkillSources {
         }
     }
 
+    foreach ($Tool in @($Tools | Where-Object { $_.Enabled })) {
+        $OverlaySkills = Join-Path $Tool.OverlayPath 'skills'
+        if (-not (Test-Path -LiteralPath $OverlaySkills -PathType Container)) {
+            continue
+        }
+        foreach ($Item in @(Get-ChildItem -LiteralPath $OverlaySkills -Directory -Force | Sort-Object Name)) {
+            if ($Sources.ContainsKey($Item.Name)) {
+                $ExistingPath = $Sources[$Item.Name]
+                if ((Get-DevKitDirectoryContentHash -Path $ExistingPath) -ne (Get-DevKitDirectoryContentHash -Path $Item.FullName)) {
+                    throw "Tool overlay skill '$($Item.Name)' from '$($Item.FullName)' conflicts with '$ExistingPath'. Use identical content or remove one source."
+                }
+                continue
+            }
+            $Order += $Item.Name
+            $Sources[$Item.Name] = $Item.FullName
+        }
+    }
+
     $Result = @()
     foreach ($Id in $Order) {
         $Result += [pscustomobject]@{
@@ -314,12 +334,14 @@ function Get-DevKitCanonicalSkillSources {
 function New-DevKitGeneratedSharedSkills {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)][string]$ProjectRoot
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [object[]]$Tools = @()
     )
 
+    $SkillSources = @(Get-DevKitCanonicalSkillSources -ProjectRoot $ProjectRoot -Tools $Tools)
     $TargetRoot = Join-Path (Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot) 'skills'
     Clear-DevKitGeneratedDirectory -Path $TargetRoot
-    foreach ($Skill in @(Get-DevKitCanonicalSkillSources -ProjectRoot $ProjectRoot)) {
+    foreach ($Skill in $SkillSources) {
         Set-DevKitLink `
             -LinkPath (Join-Path $TargetRoot $Skill.Id) `
             -TargetPath $Skill.SourcePath `
@@ -328,6 +350,161 @@ function New-DevKitGeneratedSharedSkills {
             -Force | Out-Null
     }
     return $TargetRoot
+}
+
+function Get-DevKitToolAgentSources {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)]$Tool
+    )
+
+    $Sources = @{}
+    $Order = @()
+    $GeneratedAgents = Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot
+    foreach ($AgentDirectory in @(Get-ChildItem -LiteralPath $GeneratedAgents -Directory | Sort-Object Name)) {
+        $DefinitionPath = Join-Path $AgentDirectory.FullName $Tool.agentDefinition
+        if (-not (Test-Path -LiteralPath $DefinitionPath -PathType Leaf)) {
+            throw "Tool '$($Tool.id)' definition '$($Tool.agentDefinition)' is missing for agent '$($AgentDirectory.Name)'."
+        }
+        $Name = $AgentDirectory.Name + '.md'
+        $Order += $Name
+        $Sources[$Name] = $DefinitionPath
+    }
+
+    if ($Tool.id -eq 'opencode') {
+        $NeutralAgents = Join-Path $ProjectRoot '.devkit/profile/agents'
+        if (Test-Path -LiteralPath $NeutralAgents -PathType Container) {
+            foreach ($File in @(Get-ChildItem -LiteralPath $NeutralAgents -File -Filter '*.md' | Sort-Object Name)) {
+                if (-not $Sources.ContainsKey($File.Name)) {
+                    $Order += $File.Name
+                }
+                $Sources[$File.Name] = $File.FullName
+            }
+        }
+    }
+
+    $OverlayAgents = Join-Path $Tool.OverlayPath $Tool.agentDirectory
+    if (Test-Path -LiteralPath $OverlayAgents -PathType Container) {
+        foreach ($File in @(Get-ChildItem -LiteralPath $OverlayAgents -File -Filter '*.md' | Sort-Object Name)) {
+            if ($Sources.ContainsKey($File.Name)) {
+                if ((Get-DevKitFileHash -Path $Sources[$File.Name]) -ne (Get-DevKitFileHash -Path $File.FullName)) {
+                    throw "Tool overlay agent '$($File.BaseName)' from '$($File.FullName)' conflicts with '$($Sources[$File.Name])'. Use identical content or remove one source."
+                }
+                continue
+            }
+            $Order += $File.Name
+            $Sources[$File.Name] = $File.FullName
+        }
+    }
+
+    $Result = @()
+    foreach ($Name in $Order) {
+        $Result += [pscustomobject]@{
+            Name       = $Name
+            SourcePath = $Sources[$Name]
+        }
+    }
+    return @($Result)
+}
+
+function Get-DevKitToolConfigSource {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool
+    )
+
+    $OverlayConfig = Join-Path $Tool.OverlayPath ($Tool.configTarget -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+    if (Test-Path -LiteralPath $OverlayConfig -PathType Leaf) {
+        return Get-DevKitNormalizedPath -Path $OverlayConfig
+    }
+    return Get-DevKitNormalizedPath -Path $Tool.ConfigTemplatePath
+}
+
+function Get-DevKitOpenCodeConfig {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool,
+        [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
+        [Parameter(Mandatory = $true)]$Config
+    )
+
+    $Base = [System.IO.File]::ReadAllText($Tool.ConfigTemplatePath) | ConvertFrom-Json
+    $EnginePermissions = @(Get-DevKitProperty -Object $Base -Name 'permissions' -Default @())
+    $Permissions = $EnginePermissions
+    $ConfigSource = Get-DevKitToolConfigSource -Tool $Tool
+    if (-not (Test-DevKitSamePath -FirstPath $ConfigSource -SecondPath $Tool.ConfigTemplatePath)) {
+        $Overlay = [System.IO.File]::ReadAllText($ConfigSource) | ConvertFrom-Json
+        foreach ($Property in @($Overlay.PSObject.Properties)) {
+            if ($Property.Name -eq 'permissions') {
+                continue
+            }
+            if ($null -ne $Base.PSObject.Properties[$Property.Name]) {
+                $Base.($Property.Name) = $Property.Value
+            }
+            else {
+                $Base | Add-Member -NotePropertyName $Property.Name -NotePropertyValue $Property.Value
+            }
+        }
+        $Permissions = @(Get-DevKitProperty -Object $Overlay -Name 'permissions' -Default $EnginePermissions)
+    }
+
+    $Merged = @()
+    $Seen = @{}
+    $AllPermissions = @($Permissions) + $EnginePermissions + @(Get-DevKitPrivatePermissionRules -WorkspaceRoot $WorkspaceRoot -Config $Config)
+    foreach ($Rule in $AllPermissions) {
+        $Key = ([string](Get-DevKitProperty -Object $Rule -Name 'action' -Default '')) + "`0" +
+            ([string](Get-DevKitProperty -Object $Rule -Name 'resource' -Default '')) + "`0" +
+            ([string](Get-DevKitProperty -Object $Rule -Name 'effect' -Default ''))
+        if (-not $Seen.ContainsKey($Key)) {
+            $Seen[$Key] = $true
+            $Merged += $Rule
+        }
+    }
+    $Base.permissions = $Merged
+    $Base.default_agent = 'project-devkit'
+    return $Base
+}
+
+function Get-DevKitToolOverlayEntries {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool
+    )
+
+    if (-not (Test-Path -LiteralPath $Tool.OverlayPath -PathType Container)) {
+        return @()
+    }
+    $Reserved = @($Tool.agentDirectory, $Tool.skillDirectory)
+    $ConfigFirstSegment = ([string]$Tool.configTarget -split '/')[0]
+    $Reserved += $ConfigFirstSegment
+    $Entries = @()
+    foreach ($Item in @(Get-ChildItem -LiteralPath $Tool.OverlayPath -Force | Sort-Object Name)) {
+        if ($Item.Name -in $Reserved) {
+            continue
+        }
+        $Entries += [pscustomobject]@{
+            Name       = $Item.Name
+            SourcePath = $Item.FullName
+            Kind       = if ($Item.PSIsContainer) { 'Directory' } else { 'File' }
+        }
+    }
+    return @($Entries)
+}
+
+function Add-DevKitToolOverlayEntries {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool
+    )
+
+    foreach ($Entry in @(Get-DevKitToolOverlayEntries -Tool $Tool)) {
+        $TargetPath = Join-Path $Tool.GeneratedPath $Entry.Name
+        if (Test-Path -LiteralPath $TargetPath) {
+            throw "Tool overlay entry '$($Entry.Name)' collides with a DevKit-managed entry in '$($Tool.GeneratedPath)'."
+        }
+        Set-DevKitLink -LinkPath $TargetPath -TargetPath $Entry.SourcePath -Kind $Entry.Kind -AllowCopy -Force | Out-Null
+    }
 }
 
 function New-DevKitGeneratedToolConfig {
@@ -345,18 +522,12 @@ function New-DevKitGeneratedToolConfig {
 
     switch ($Tool.configAdapter) {
         'opencode' {
-            $Base = [System.IO.File]::ReadAllText($Tool.ConfigTemplatePath) | ConvertFrom-Json
-            $Permissions = @(Get-DevKitProperty -Object $Base -Name 'permissions' -Default @())
-            foreach ($Rule in @(Get-DevKitPrivatePermissionRules -WorkspaceRoot $WorkspaceRoot -Config $Config)) {
-                $Permissions += $Rule
-            }
-            $Base.permissions = $Permissions
-            $Base.default_agent = 'project-devkit'
+            $Base = Get-DevKitOpenCodeConfig -Tool $Tool -WorkspaceRoot $WorkspaceRoot -Config $Config
             $ConfigJson = $Base | ConvertTo-Json -Depth 20
             Write-DevKitTextFile -Path $Tool.ConfigTargetPath -Content ($ConfigJson + [Environment]::NewLine)
         }
         'copy' {
-            Copy-Item -LiteralPath $Tool.ConfigTemplatePath -Destination $Tool.ConfigTargetPath -Force
+            Copy-Item -LiteralPath (Get-DevKitToolConfigSource -Tool $Tool) -Destination $Tool.ConfigTargetPath -Force
         }
         default {
             throw "Unknown config adapter '$($Tool.configAdapter)' for tool '$($Tool.id)'."
@@ -373,24 +544,37 @@ function New-DevKitGeneratedToolFolder {
         [Parameter(Mandatory = $true)]$Config
     )
 
+    $AgentSources = @(Get-DevKitToolAgentSources -ProjectRoot $ProjectRoot -Tool $Tool)
+    if ($Tool.configAdapter -eq 'opencode') {
+        $null = Get-DevKitOpenCodeConfig -Tool $Tool -WorkspaceRoot $WorkspaceRoot -Config $Config
+    }
+    else {
+        $ConfigSource = Get-DevKitToolConfigSource -Tool $Tool
+        if (-not (Test-Path -LiteralPath $ConfigSource -PathType Leaf)) {
+            throw "Tool '$($Tool.id)' config source is missing: '$ConfigSource'."
+        }
+    }
     Clear-DevKitGeneratedDirectory -Path $Tool.GeneratedPath
     New-DevKitGeneratedToolConfig -Tool $Tool -WorkspaceRoot $WorkspaceRoot -Config $Config
 
     $AgentsTarget = Join-Path $Tool.GeneratedPath $Tool.agentDirectory
     New-Item -ItemType Directory -Path $AgentsTarget -Force | Out-Null
-    Add-DevKitGeneratedAgentDefinitionLinks `
-        -SourceRoot (Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot) `
-        -TargetDirectory $AgentsTarget `
-        -DefinitionName $Tool.agentDefinition
+    foreach ($Agent in $AgentSources) {
+        Set-DevKitLink `
+            -LinkPath (Join-Path $AgentsTarget $Agent.Name) `
+            -TargetPath $Agent.SourcePath `
+            -Kind File `
+            -AllowCopy `
+            -Force | Out-Null
+    }
 
-    if ($Tool.id -eq 'opencode') {
-        $ProfileAgents = Join-Path $ProjectRoot '.devkit/profile/agents'
-        if (Test-Path -LiteralPath $ProfileAgents -PathType Container) {
-            foreach ($File in @(Get-ChildItem -LiteralPath $ProfileAgents -File -Filter '*.md' | Sort-Object Name)) {
-                Set-DevKitLink -LinkPath (Join-Path $AgentsTarget $File.Name) -TargetPath $File.FullName -Kind File -AllowCopy -Force | Out-Null
-            }
+    $OverlayAgents = Join-Path $Tool.OverlayPath $Tool.agentDirectory
+    if (Test-Path -LiteralPath $OverlayAgents -PathType Container) {
+        foreach ($Directory in @(Get-ChildItem -LiteralPath $OverlayAgents -Directory -Force | Sort-Object Name)) {
+            Write-Host "Preserving nested overlay agents without linking them: $($Directory.FullName)" -ForegroundColor Yellow
         }
     }
+    Add-DevKitToolOverlayEntries -Tool $Tool
 
     $SharedSkills = Join-Path (Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot) 'skills'
     Set-DevKitLink `

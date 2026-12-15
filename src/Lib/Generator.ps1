@@ -236,31 +236,6 @@ function New-DevKitGeneratedAgentFolders {
     return $TargetRoot
 }
 
-function Add-DevKitGeneratedAgentDefinitionLinks {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$SourceRoot,
-        [Parameter(Mandatory = $true)][string]$TargetDirectory,
-        [Parameter(Mandatory = $true)][string]$DefinitionName
-    )
-
-    if (-not (Test-Path -LiteralPath $TargetDirectory -PathType Container)) {
-        New-Item -ItemType Directory -Path $TargetDirectory -Force | Out-Null
-    }
-    if (-not (Test-Path -LiteralPath $SourceRoot -PathType Container)) {
-        return
-    }
-
-    foreach ($AgentDirectory in @(Get-ChildItem -LiteralPath $SourceRoot -Directory | Sort-Object Name)) {
-        $DefinitionPath = Join-Path $AgentDirectory.FullName $DefinitionName
-        if (-not (Test-Path -LiteralPath $DefinitionPath -PathType Leaf)) {
-            continue
-        }
-        $TargetPath = Join-Path $TargetDirectory ($AgentDirectory.Name + '.md')
-        Set-DevKitLink -LinkPath $TargetPath -TargetPath $DefinitionPath -Kind File -AllowCopy -Force | Out-Null
-    }
-}
-
 function Get-DevKitPrivatePermissionRules {
     [CmdletBinding()]
     param(

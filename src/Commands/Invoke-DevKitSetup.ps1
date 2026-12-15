@@ -32,6 +32,9 @@ function Invoke-DevKitSetup {
     foreach ($Tool in $RealToolRoots) {
         Assert-DevKitPathNotTracked -Path $Tool.RootPath
     }
+    foreach ($Tool in @($Tools | Where-Object { $_.Enabled -and (Test-Path -LiteralPath $_.OverlayPath) })) {
+        Assert-DevKitPathNotTracked -Path $Tool.OverlayPath
+    }
     $GitSettings = Get-DevKitProjectGitSettings -Config $Config -ConfigPath $ConfigPath
     $ProjectGitRoot = Get-DevKitProjectGitRoot -ProjectRoot $ProjectRoot
     $ProjectGitExists = Test-DevKitProjectGitRepository -ProjectRoot $ProjectRoot
@@ -56,9 +59,14 @@ function Invoke-DevKitSetup {
         return
     }
 
-    if ($RealToolRoots.Count -gt 0) {
+    if ($RealToolRoots.Count -gt 0 -and -not $Force) {
         $RootList = (@($RealToolRoots | ForEach-Object { $_.RootPath }) -join ', ')
-        throw (New-DevKitExitException -ExitCode 4 -Message "Migration is required for real tool directories before setup can continue: $RootList. No files were changed.")
+        throw (New-DevKitExitException -ExitCode 4 -Message "Migration is required for real tool directories: $RootList. Run devkit setup -Path '$ProjectRoot' -Force. No files were changed.")
+    }
+    foreach ($Tool in $RealToolRoots) {
+        if (Test-Path -LiteralPath $Tool.OverlayPath) {
+            throw (New-DevKitExitException -ExitCode 4 -Message "Tool overlay destination already exists: '$($Tool.OverlayPath)'. Refusing to merge or overwrite it. The real tool directory was not changed.")
+        }
     }
 
     $SkillSummary = Install-DevKitMandatorySkills -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
@@ -66,30 +74,60 @@ function Invoke-DevKitSetup {
     Initialize-DevKitWorkspaceRoot -WorkspaceRoot $WorkspaceRoot -Config $Config
 
     $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot
-    New-Item -ItemType Directory -Path $GeneratedRoot -Force | Out-Null
+    $MigrationStates = @()
+    try {
+        New-Item -ItemType Directory -Path $GeneratedRoot -Force | Out-Null
 
-    $GeneratedAgents = New-DevKitGeneratedAgents -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
-    $GeneratedContext = New-DevKitGeneratedContext -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
-    $GeneratedAgentsRoot = New-DevKitGeneratedAgentFolders -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
-    $LegacyAgentContextRoot = Join-Path $GeneratedRoot 'agent-context'
-    if (Test-Path -LiteralPath $LegacyAgentContextRoot) {
-        Remove-DevKitPath -Path $LegacyAgentContextRoot
-    }
-    $GeneratedSecrets = New-DevKitGeneratedSecrets -ProjectRoot $ProjectRoot -Config $Config
-    $GeneratedSkills = New-DevKitGeneratedSharedSkills -ProjectRoot $ProjectRoot
-    $GeneratedTools = @(New-DevKitGeneratedTools -ProjectRoot $ProjectRoot -WorkspaceRoot $WorkspaceRoot -Config $Config -Tools $Tools)
-    $GeneratedToolRegistry = New-DevKitGeneratedToolRegistry -ProjectRoot $ProjectRoot -Tools $Tools
+        $GeneratedAgents = New-DevKitGeneratedAgents -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+        $GeneratedContext = New-DevKitGeneratedContext -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+        $GeneratedAgentsRoot = New-DevKitGeneratedAgentFolders -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+        $LegacyAgentContextRoot = Join-Path $GeneratedRoot 'agent-context'
+        if (Test-Path -LiteralPath $LegacyAgentContextRoot) {
+            Remove-DevKitPath -Path $LegacyAgentContextRoot
+        }
+        $GeneratedSecrets = New-DevKitGeneratedSecrets -ProjectRoot $ProjectRoot -Config $Config
 
-    $LinkResults = @()
+        foreach ($Tool in $RealToolRoots) {
+            $MigrationStates += Start-DevKitToolMigration -Tool $Tool -ProjectRoot $ProjectRoot -Tools $Tools
+        }
 
-    $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot 'AGENTS.md') -TargetPath $GeneratedAgents -Kind File -AllowCopy -Force:$Force
-    if ($GeneratedContext) {
-        $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot 'WORKSPACE_CONTEXT.md') -TargetPath $GeneratedContext -Kind File -AllowCopy -Force:$Force
+        $GeneratedSkills = New-DevKitGeneratedSharedSkills -ProjectRoot $ProjectRoot -Tools $Tools
+        $GeneratedTools = @(New-DevKitGeneratedTools -ProjectRoot $ProjectRoot -WorkspaceRoot $WorkspaceRoot -Config $Config -Tools $Tools)
+        $GeneratedToolRegistry = New-DevKitGeneratedToolRegistry -ProjectRoot $ProjectRoot -Tools $Tools
+
+        $LinkResults = @()
+
+        $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot 'AGENTS.md') -TargetPath $GeneratedAgents -Kind File -AllowCopy -Force:$Force
+        if ($GeneratedContext) {
+            $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot 'WORKSPACE_CONTEXT.md') -TargetPath $GeneratedContext -Kind File -AllowCopy -Force:$Force
+        }
+        foreach ($Tool in $GeneratedTools) {
+            $Migration = $MigrationStates | Where-Object { $_.Tool.id -eq $Tool.id } | Select-Object -First 1
+            if ($null -ne $Migration) {
+                $LinkResults += Complete-DevKitToolMigration `
+                    -Migration $Migration `
+                    -ProjectRoot $ProjectRoot `
+                    -WorkspaceRoot $WorkspaceRoot `
+                    -Config $Config `
+                    -Tools $Tools
+            }
+            else {
+                $LinkResults += Set-DevKitGeneratedToolRoot -Tool $Tool -ProjectRoot $ProjectRoot -Force:$Force
+            }
+        }
+        Remove-DevKitStaleToolLayout -ProjectRoot $ProjectRoot -Tools $Tools
     }
-    foreach ($Tool in $GeneratedTools) {
-        $LinkResults += Set-DevKitGeneratedToolRoot -Tool $Tool -ProjectRoot $ProjectRoot -Force:$Force
+    catch {
+        $SetupFailure = $_.Exception.Message
+        if ($MigrationStates.Count -gt 0) {
+            $RollbackErrors = @(Restore-DevKitToolMigrations -Migrations $MigrationStates -ProjectRoot $ProjectRoot)
+            if ($RollbackErrors.Count -gt 0) {
+                throw "Setup failed: $SetupFailure $($RollbackErrors -join ' ')"
+            }
+            Write-Host 'Setup failed; migrated tool roots and new overlays were rolled back.' -ForegroundColor Yellow
+        }
+        throw
     }
-    Remove-DevKitStaleToolLayout -ProjectRoot $ProjectRoot -Tools $Tools
 
     $RepositoryExcludes = @{}
     $RepositoryPaths = @()

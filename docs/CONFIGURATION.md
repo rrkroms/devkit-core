@@ -333,8 +333,17 @@ their own IDs, and omitted flags preserve the registry defaults.
 
 `.devkit/generated/tools.json` records enabled tools as generated output only.
 The canonical `.devkit/generated/skills/` tree combines installed skills from
-`.devkit/skills/<id>/` with project-authored skills from
-`.devkit/profile/skills/`; every enabled tool consumes that shared tree.
+`.devkit/skills/<id>/`, neutral project skills from `.devkit/profile/skills/`
+and overlays from enabled `.devkit/profile/tools/<id>/skills/` trees. Every
+enabled tool consumes that shared tree. Overlay agents remain scoped to their
+owning tool; neutral `.devkit/profile/agents/*.md` files remain OpenCode-only.
+Different overlay content for an existing agent or skill ID stops setup, while
+identical duplicates collapse. A disabled tool's overlay stays on disk but does
+not contribute.
+
+`.devkit/profile/tools/` is local-only migrated or user-authored input, not
+generated output. Setup ignores it through `/profile/tools/` and never commits
+it. See `docs/COMMANDS.md` for the explicit `-Force` real-folder migration.
 
 ### Project DevKit repository
 
@@ -353,11 +362,14 @@ The canonical `.devkit/generated/skills/` tree combines installed skills from
 /private/.staging/
 /private/*.tmp
 /skills/*/
+/profile/tools/
 ```
 
-The repository tracks `config.json`, `profile/`, `private/`,
-`skills/lock.json`, local `*.md` reports and `.gitignore`. Installed skill
-content under `skills/<id>/` is ignored and reproducible. The parent project
+The repository tracks `config.json`, `profile/` except `profile/tools/`,
+`private/`, `skills/lock.json`, local `*.md` reports and `.gitignore`. Installed
+skill content under `skills/<id>/` and local tool overlays under
+`profile/tools/` are ignored. Installed skills are reproducible; overlays are
+persistent user input. The parent project
 excludes `/.devkit` as a whole through `.git/info/exclude`. DevKit never adds
 `.devkit` content to a tracked `.gitignore` in the parent.
 

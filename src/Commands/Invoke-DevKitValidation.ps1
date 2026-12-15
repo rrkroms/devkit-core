@@ -76,7 +76,8 @@ function Assert-DevKitManagedDirectoryTree {
 function Assert-DevKitCanonicalSkills {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)][string]$ProjectRoot
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [object[]]$Tools = @()
     )
 
     $SharedRoot = Join-Path (Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot) 'skills'
@@ -84,7 +85,7 @@ function Assert-DevKitCanonicalSkills {
         throw "Generated shared skills directory is missing: '$SharedRoot'. Run devkit setup."
     }
     $Expected = @{}
-    foreach ($Skill in @(Get-DevKitCanonicalSkillSources -ProjectRoot $ProjectRoot)) {
+    foreach ($Skill in @(Get-DevKitCanonicalSkillSources -ProjectRoot $ProjectRoot -Tools $Tools)) {
         $Expected[$Skill.Id] = $true
         Assert-DevKitManagedDirectoryTree `
             -Path (Join-Path $SharedRoot $Skill.Id) `
@@ -223,53 +224,28 @@ function Assert-DevKitToolAgentDefinitions {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][string]$ToolRoot,
-        [Parameter(Mandatory = $true)][string]$ToolName,
-        [Parameter(Mandatory = $true)][string]$DefinitionName,
-        [bool]$AllowProfileOverrides = $false
+        [Parameter(Mandatory = $true)]$Tool
     )
 
-    $GeneratedAgentsRoot = Get-DevKitGeneratedAgentsRoot -ProjectRoot $ProjectRoot
-    if (-not (Test-Path -LiteralPath $GeneratedAgentsRoot -PathType Container)) {
-        return
-    }
-    $AgentsRoot = Join-Path $ToolRoot 'agents'
+    $AgentsRoot = Join-Path $Tool.GeneratedPath $Tool.agentDirectory
     if (-not (Test-Path -LiteralPath $AgentsRoot -PathType Container)) {
-        throw "Generated $ToolName agents directory is missing: '$AgentsRoot'. Run devkit setup."
+        throw "Generated $($Tool.id) agents directory is missing: '$AgentsRoot'. Run devkit setup."
     }
 
-    $ProfileAgentsRoot = Join-Path $ProjectRoot '.devkit/profile/agents'
     $ExpectedFiles = @{}
-    foreach ($AgentDirectory in @(Get-ChildItem -LiteralPath $GeneratedAgentsRoot -Directory | Sort-Object Name)) {
-        $TargetName = $AgentDirectory.Name + '.md'
-        $TargetPath = Join-Path $AgentsRoot $TargetName
-        $ExpectedPath = Join-Path $AgentDirectory.FullName $DefinitionName
-        if ($AllowProfileOverrides) {
-            $ProfilePath = Join-Path $ProfileAgentsRoot $TargetName
-            if (Test-Path -LiteralPath $ProfilePath -PathType Leaf) {
-                $ExpectedPath = $ProfilePath
-            }
-        }
-        Assert-DevKitManagedFile -Path $TargetPath -ExpectedPath $ExpectedPath -Label "$ToolName agent $($AgentDirectory.Name)"
-        $ExpectedFiles[$TargetName] = $true
-    }
-    if ($AllowProfileOverrides -and (Test-Path -LiteralPath $ProfileAgentsRoot -PathType Container)) {
-        foreach ($ProfileFile in @(Get-ChildItem -LiteralPath $ProfileAgentsRoot -File -Filter '*.md' | Sort-Object Name)) {
-            if (-not $ExpectedFiles.ContainsKey($ProfileFile.Name)) {
-                Assert-DevKitManagedFile `
-                    -Path (Join-Path $AgentsRoot $ProfileFile.Name) `
-                    -ExpectedPath $ProfileFile.FullName `
-                    -Label "$ToolName profile agent $($ProfileFile.BaseName)"
-                $ExpectedFiles[$ProfileFile.Name] = $true
-            }
-        }
+    foreach ($Agent in @(Get-DevKitToolAgentSources -ProjectRoot $ProjectRoot -Tool $Tool)) {
+        Assert-DevKitManagedFile `
+            -Path (Join-Path $AgentsRoot $Agent.Name) `
+            -ExpectedPath $Agent.SourcePath `
+            -Label "$($Tool.id) agent $([System.IO.Path]::GetFileNameWithoutExtension($Agent.Name))"
+        $ExpectedFiles[$Agent.Name] = $true
     }
     foreach ($Directory in @(Get-ChildItem -LiteralPath $AgentsRoot -Directory -Force)) {
-        throw "Generated $ToolName agents tree contains a nested directory that could register context as an agent: '$($Directory.FullName)'."
+        throw "Generated $($Tool.id) agents tree contains a nested directory that could register context as an agent: '$($Directory.FullName)'."
     }
     foreach ($File in @(Get-ChildItem -LiteralPath $AgentsRoot -File -Force)) {
         if (-not $ExpectedFiles.ContainsKey($File.Name)) {
-            throw "Generated $ToolName agents tree contains an unexpected file: '$($File.FullName)'. Run devkit setup."
+            throw "Generated $($Tool.id) agents tree contains an unexpected file: '$($File.FullName)'. Run devkit setup."
         }
     }
 }
@@ -339,6 +315,109 @@ function Assert-DevKitPrivateManifest {
     Write-Host "OK  Private data manifest: $ManifestPath" -ForegroundColor Green
 }
 
+function Assert-DevKitGeneratedToolContent {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool,
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
+        [Parameter(Mandatory = $true)]$Config,
+        [Parameter(Mandatory = $true)][object[]]$Tools
+    )
+
+    $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot
+    if (-not (Test-Path -LiteralPath $Tool.GeneratedPath -PathType Container)) {
+        throw "Generated $($Tool.id) directory is missing: '$($Tool.GeneratedPath)'. Run devkit setup."
+    }
+    if (-not (Test-Path -LiteralPath $Tool.ConfigTargetPath -PathType Leaf)) {
+        throw "Generated $($Tool.id) config is missing: '$($Tool.ConfigTargetPath)'. Run devkit setup."
+    }
+    if ($Tool.configAdapter -eq 'copy') {
+        $ExpectedConfig = Get-DevKitToolConfigSource -Tool $Tool
+        if ((Get-DevKitFileHash -Path $Tool.ConfigTargetPath) -ne (Get-DevKitFileHash -Path $ExpectedConfig)) {
+            throw "Generated $($Tool.id) config is stale. Run devkit setup."
+        }
+    }
+
+    if ($Tool.configAdapter -eq 'opencode') {
+        $OpenCode = [System.IO.File]::ReadAllText($Tool.ConfigTargetPath) | ConvertFrom-Json
+        $ExpectedOpenCode = Get-DevKitOpenCodeConfig -Tool $Tool -WorkspaceRoot $WorkspaceRoot -Config $Config
+        if (($OpenCode | ConvertTo-Json -Depth 20) -cne ($ExpectedOpenCode | ConvertTo-Json -Depth 20)) {
+            throw "Generated OpenCode config is stale. Run devkit setup."
+        }
+        if ([string](Get-DevKitProperty -Object $OpenCode -Name 'default_agent' -Default '') -ne 'project-devkit') {
+            throw "Generated OpenCode config does not select the project-devkit agent."
+        }
+        foreach ($RequiredAgent in @('project-devkit', 'project-coder')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $Tool.GeneratedPath ($Tool.agentDirectory + '/' + $RequiredAgent + '.md')) -PathType Leaf)) {
+                throw "Generated OpenCode $RequiredAgent agent is missing."
+            }
+        }
+        $Permissions = @(Get-DevKitProperty -Object $OpenCode -Name 'permissions' -Default @())
+        $HasExternalAsk = $false
+        $HasEnvDeny = $false
+        foreach ($Rule in $Permissions) {
+            $Action = [string](Get-DevKitProperty -Object $Rule -Name 'action' -Default '')
+            $Resource = [string](Get-DevKitProperty -Object $Rule -Name 'resource' -Default '')
+            $Effect = [string](Get-DevKitProperty -Object $Rule -Name 'effect' -Default '')
+            if ($Action -eq 'external_directory' -and $Effect -eq 'ask') {
+                $HasExternalAsk = $true
+            }
+            if ($Action -eq 'read' -and $Resource -eq '*.env' -and $Effect -eq 'deny') {
+                $HasEnvDeny = $true
+            }
+        }
+        if (-not $HasExternalAsk) {
+            throw "Generated OpenCode config is missing external_directory: ask."
+        }
+        if (-not $HasEnvDeny) {
+            throw "Generated OpenCode config is missing the .env read deny."
+        }
+
+        foreach ($PrivateRule in @(Get-DevKitPrivatePermissionRules -WorkspaceRoot $WorkspaceRoot -Config $Config)) {
+            $Found = $false
+            foreach ($Rule in $Permissions) {
+                if ([string](Get-DevKitProperty -Object $Rule -Name 'action' -Default '') -eq [string]$PrivateRule.action -and
+                    [string](Get-DevKitProperty -Object $Rule -Name 'resource' -Default '') -eq [string]$PrivateRule.resource -and
+                    [string](Get-DevKitProperty -Object $Rule -Name 'effect' -Default '') -eq [string]$PrivateRule.effect) {
+                    $Found = $true
+                    break
+                }
+            }
+            if (-not $Found) {
+                throw "Generated OpenCode config is missing private-data rule: $($PrivateRule.action) $($PrivateRule.resource) $($PrivateRule.effect)"
+            }
+        }
+    }
+
+    Assert-DevKitToolAgentDefinitions -ProjectRoot $ProjectRoot -Tool $Tool
+    $SharedSkills = Join-Path $GeneratedRoot 'skills'
+    Assert-DevKitManagedDirectoryTree `
+        -Path (Join-Path $Tool.GeneratedPath $Tool.skillDirectory) `
+        -ExpectedPath $SharedSkills `
+        -Label "$($Tool.id) shared skills"
+
+    $ExpectedTopLevel = @{}
+    $ExpectedTopLevel[[string]$Tool.agentDirectory] = $true
+    $ExpectedTopLevel[[string]$Tool.skillDirectory] = $true
+    $ExpectedTopLevel[([string]$Tool.configTarget -split '/')[0]] = $true
+    foreach ($Entry in @(Get-DevKitToolOverlayEntries -Tool $Tool)) {
+        $TargetPath = Join-Path $Tool.GeneratedPath $Entry.Name
+        if ($Entry.Kind -eq 'Directory') {
+            Assert-DevKitManagedDirectoryTree -Path $TargetPath -ExpectedPath $Entry.SourcePath -Label "$($Tool.id) overlay $($Entry.Name)"
+        }
+        else {
+            Assert-DevKitManagedFile -Path $TargetPath -ExpectedPath $Entry.SourcePath -Label "$($Tool.id) overlay $($Entry.Name)"
+        }
+        $ExpectedTopLevel[$Entry.Name] = $true
+    }
+    foreach ($Item in @(Get-ChildItem -LiteralPath $Tool.GeneratedPath -Force)) {
+        if (-not $ExpectedTopLevel.ContainsKey($Item.Name)) {
+            throw "Generated $($Tool.id) tool folder contains a stale entry: '$($Item.FullName)'. Run devkit setup."
+        }
+    }
+}
+
 function Invoke-DevKitValidation {
     [CmdletBinding()]
     param(
@@ -402,7 +481,7 @@ function Invoke-DevKitValidation {
 
     $ToolRegistry = Read-DevKitToolRegistry -EngineRoot $EngineRoot
     $Tools = @(Get-DevKitResolvedTools -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config -Registry $ToolRegistry)
-    Assert-DevKitCanonicalSkills -ProjectRoot $ProjectRoot
+    Assert-DevKitCanonicalSkills -ProjectRoot $ProjectRoot -Tools $Tools
     Assert-DevKitGeneratedToolRegistry -ProjectRoot $ProjectRoot -Tools $Tools
 
     foreach ($LegacyName in @('opencode', 'openclaude')) {
@@ -427,76 +506,13 @@ function Invoke-DevKitValidation {
             continue
         }
 
-        if (-not (Test-Path -LiteralPath $Tool.GeneratedPath -PathType Container)) {
-            throw "Generated $($Tool.id) directory is missing: '$($Tool.GeneratedPath)'. Run devkit setup."
-        }
-        if (-not (Test-Path -LiteralPath $Tool.ConfigTargetPath -PathType Leaf)) {
-            throw "Generated $($Tool.id) config is missing: '$($Tool.ConfigTargetPath)'. Run devkit setup."
-        }
-        if ($Tool.configAdapter -eq 'copy' -and
-            (Get-DevKitFileHash -Path $Tool.ConfigTargetPath) -ne (Get-DevKitFileHash -Path $Tool.ConfigTemplatePath)) {
-            throw "Generated $($Tool.id) config is stale. Run devkit setup."
-        }
-
-        if ($Tool.configAdapter -eq 'opencode') {
-            $OpenCode = [System.IO.File]::ReadAllText($Tool.ConfigTargetPath) | ConvertFrom-Json
-            if ([string](Get-DevKitProperty -Object $OpenCode -Name 'default_agent' -Default '') -ne 'project-devkit') {
-                throw "Generated OpenCode config does not select the project-devkit agent."
-            }
-            foreach ($RequiredAgent in @('project-devkit', 'project-coder')) {
-                if (-not (Test-Path -LiteralPath (Join-Path $Tool.GeneratedPath ($Tool.agentDirectory + '/' + $RequiredAgent + '.md')) -PathType Leaf)) {
-                    throw "Generated OpenCode $RequiredAgent agent is missing."
-                }
-            }
-            $Permissions = @(Get-DevKitProperty -Object $OpenCode -Name 'permissions' -Default @())
-            $HasExternalAsk = $false
-            $HasEnvDeny = $false
-            foreach ($Rule in $Permissions) {
-                $Action = [string](Get-DevKitProperty -Object $Rule -Name 'action' -Default '')
-                $Resource = [string](Get-DevKitProperty -Object $Rule -Name 'resource' -Default '')
-                $Effect = [string](Get-DevKitProperty -Object $Rule -Name 'effect' -Default '')
-                if ($Action -eq 'external_directory' -and $Effect -eq 'ask') {
-                    $HasExternalAsk = $true
-                }
-                if ($Action -eq 'read' -and $Resource -eq '*.env' -and $Effect -eq 'deny') {
-                    $HasEnvDeny = $true
-                }
-            }
-            if (-not $HasExternalAsk) {
-                throw "Generated OpenCode config is missing external_directory: ask."
-            }
-            if (-not $HasEnvDeny) {
-                throw "Generated OpenCode config is missing the .env read deny."
-            }
-
-            foreach ($PrivateRule in @(Get-DevKitPrivatePermissionRules -WorkspaceRoot $WorkspaceRoot -Config $Config)) {
-                $Found = $false
-                foreach ($Rule in $Permissions) {
-                    if ([string](Get-DevKitProperty -Object $Rule -Name 'action' -Default '') -eq [string]$PrivateRule.action -and
-                        [string](Get-DevKitProperty -Object $Rule -Name 'resource' -Default '') -eq [string]$PrivateRule.resource -and
-                        [string](Get-DevKitProperty -Object $Rule -Name 'effect' -Default '') -eq [string]$PrivateRule.effect) {
-                        $Found = $true
-                        break
-                    }
-                }
-                if (-not $Found) {
-                    throw "Generated OpenCode config is missing private-data rule: $($PrivateRule.action) $($PrivateRule.resource) $($PrivateRule.effect)"
-                }
-            }
-        }
-
         Assert-DevKitManagedDirectory -Path $Tool.RootPath -ExpectedPath $Tool.GeneratedPath -Label $Tool.rootLink
-        Assert-DevKitToolAgentDefinitions `
+        Assert-DevKitGeneratedToolContent `
+            -Tool $Tool `
             -ProjectRoot $ProjectRoot `
-            -ToolRoot $Tool.GeneratedPath `
-            -ToolName $Tool.id `
-            -DefinitionName $Tool.agentDefinition `
-            -AllowProfileOverrides ($Tool.id -eq 'opencode')
-        $SharedSkills = Join-Path $GeneratedRoot 'skills'
-        Assert-DevKitManagedDirectoryTree `
-            -Path (Join-Path $Tool.GeneratedPath $Tool.skillDirectory) `
-            -ExpectedPath $SharedSkills `
-            -Label "$($Tool.id) shared skills"
+            -WorkspaceRoot $WorkspaceRoot `
+            -Config $Config `
+            -Tools $Tools
     }
 
     $Repositories = @(Get-DevKitProperty -Object $Config -Name 'repositories' -Default @())
