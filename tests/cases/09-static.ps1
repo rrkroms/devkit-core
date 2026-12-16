@@ -8,6 +8,7 @@
     Write-Check -Condition (-not ($SourceHelp.Output -match '(?m)^\s*devkit\.ps1\s+(init|setup|validate|doctor|git|private|skills|update|report|version)')) -Message 'source help has no bare devkit.ps1 command'
     Write-Check -Condition ($SourceHelp.Output.Contains('<runtime>\devkit-git.ps1')) -Message 'source help locates the runtime gateway'
     Write-Check -Condition ($SourceHelp.Output -match '(?m)^\s*devkit inventory\s+-Path') -Message 'source help shows the inventory command'
+    Write-Check -Condition ($SourceHelp.Output -match 'register') -Message 'source help shows inventory registration'
 
     $SourceGatewayHelp = Invoke-DevKitScript -ScriptPath (Join-Path $DevKitRoot 'devkit-git.ps1') -Arguments @('--devkit-help')
     Write-Check -Condition ($SourceGatewayHelp.ExitCode -eq 0) -Message 'source gateway help exits 0'
@@ -122,6 +123,8 @@
     Write-Check -Condition ($AgentText.Contains('project-git')) -Message 'agent templates recommend public product tracking when appropriate'
     Write-Check -Condition ($AgentText.Contains('devkit-git')) -Message 'agent templates recommend private DevKit tracking when appropriate'
     Write-Check -Condition ($AgentText.Contains('unclassified')) -Message 'agent templates leave uncertain classifications unresolved'
+    Write-Check -Condition ($AgentText.Contains('devkit inventory -InventoryAction register')) -Message 'agent templates use the literal inventory register action'
+    Write-Check -Condition ($AgentText.Contains('external-link')) -Message 'agent templates preserve external-link classification'
     Write-Check -Condition (-not ($AgentText -match '`devkit skills (list|add|remove|status)`')) -Message 'agent templates do not use skills shorthand'
     Write-Check -Condition (-not ($AgentText -match '`private (prune|restore|verify)`')) -Message 'agent templates do not use private shorthand'
     Write-Check -Condition (-not ($AgentText -match '`report send`')) -Message 'agent templates do not use report send shorthand'

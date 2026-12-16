@@ -44,8 +44,13 @@ param(
     [ValidateSet('collect', 'verify', 'prune', 'restore', 'list')]
     [string]$PrivateAction = 'list',
 
-    [ValidateSet('scan', 'list', 'status', 'verify')]
+    [ValidateSet('scan', 'list', 'status', 'verify', 'register')]
     [string]$InventoryAction = 'status',
+
+    [string]$InventoryPath,
+
+    [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')]
+    [string]$InventoryTracking = 'devkit-ignored',
 
     [string]$PrivateSource,
 
@@ -99,7 +104,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit doctor   [-Path <project>]'
     Write-Host '  devkit git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit private  -Path <project> -PrivateAction <action> [options]'
-    Write-Host '  devkit inventory -Path <project> [-InventoryAction scan|list|status|verify]'
+    Write-Host '  devkit inventory -Path <project> [-InventoryAction scan|list|status|verify|register] [-InventoryPath <path> [-InventoryTracking <class>]]'
     Write-Host '  devkit skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
     Write-Host '  devkit update   -Path <project> [-Force]'
     Write-Host '  devkit report   -Path <project> [-ReportAction write|send|list] [options]'
@@ -141,7 +146,10 @@ function Show-DevKitHelp {
     Write-Host '  -Approve                   Approve the copy commit, prune or restore'
     Write-Host ''
     Write-Host 'Inventory:'
-    Write-Host '  -InventoryAction <action>  status (default) | scan | list | verify'
+    Write-Host '  -InventoryAction <action>  status (default) | scan | list | verify | register'
+    Write-Host '  -InventoryPath <path>      Project-relative file or directory to register'
+    Write-Host '  -InventoryTracking <class> devkit-tracked | devkit-ignored | product-excluded |'
+    Write-Host '                             external-link | devkit-git | local-only'
     Write-Host '  scan updates .devkit/private/manifest.json; it does not commit.'
     Write-Host ''
     Write-Host 'Skills:'
@@ -405,7 +413,17 @@ try {
         }
         'inventory' {
             $ProjectRoot = Resolve-DevKitProjectRootPath -Path $Path
-            Invoke-DevKitInventory -ProjectRoot $ProjectRoot -InventoryAction $InventoryAction
+            $InventoryArguments = @{
+                ProjectRoot      = $ProjectRoot
+                InventoryAction = $InventoryAction
+            }
+            if ($InventoryPath) {
+                $InventoryArguments.InventoryPath = $InventoryPath
+            }
+            if ($PSBoundParameters.ContainsKey('InventoryTracking')) {
+                $InventoryArguments.InventoryTracking = $InventoryTracking
+            }
+            Invoke-DevKitInventory @InventoryArguments
         }
         'skills' {
             $SkillArguments = @{

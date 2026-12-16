@@ -528,3 +528,70 @@
     Write-Check -Condition ($DriftVerify.ExitCode -eq 2) -Message 'inventory verify fails for content drift'
 
     Write-Host ''
+    Write-Host 'Test: inventory registration' -ForegroundColor Cyan
+    $RegistrationProject = Join-Path $TestRoot 'inventory-registration-project'
+    New-TestGitRepository -Path $RegistrationProject
+    $RegistrationInit = Invoke-DevKit -Arguments @('init', '-Path', $RegistrationProject, '-ProjectId', 'inventory-registration-project')
+    Write-Check -Condition ($RegistrationInit.ExitCode -eq 0) -Message 'registration fixture initializes'
+    $RegistrationSetup = Invoke-DevKit -Arguments @('setup', '-Path', $RegistrationProject)
+    Write-Check -Condition ($RegistrationSetup.ExitCode -eq 0) -Message 'registration setup succeeds'
+    $null = Invoke-TestGit -RepositoryPath (Join-Path $RegistrationProject '.devkit') -Arguments @('add', 'skills/lock.json')
+    $null = Invoke-TestGit -RepositoryPath (Join-Path $RegistrationProject '.devkit') -Arguments @('-c', 'user.name=DevKit', '-c', 'user.email=devkit@example.invalid', 'commit', '-m', 'Record registration skill lock')
+
+    Write-DevKitTextFile -Path (Join-Path $RegistrationProject 'notes/custom.md') -Content ('# Custom private note' + [Environment]::NewLine)
+    $RegisterExcluded = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'register', '-InventoryPath', 'notes/custom.md', '-InventoryTracking', 'product-excluded')
+    Write-Check -Condition ($RegisterExcluded.ExitCode -eq 0) -Message "register product-excluded succeeds: $($RegisterExcluded.Output)"
+    $RegistrationExclude = Get-TestExcludeText -RepositoryPath $RegistrationProject
+    Write-Check -Condition ($RegistrationExclude -match [regex]::Escape('/notes/custom.md')) -Message 'registration adds the product-local exclude'
+
+    Write-DevKitTextFile -Path (Join-Path $RegistrationProject '.devkit/local/scratch.md') -Content ('# Local scratch' + [Environment]::NewLine)
+    $RegisterIgnored = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'register', '-InventoryPath', '.devkit/local/scratch.md', '-InventoryTracking', 'devkit-ignored')
+    Write-Check -Condition ($RegisterIgnored.ExitCode -eq 0) -Message "register devkit-ignored succeeds: $($RegisterIgnored.Output)"
+    $RegistrationIgnore = [System.IO.File]::ReadAllText((Join-Path $RegistrationProject '.devkit/.gitignore'))
+    Write-Check -Condition ($RegistrationIgnore -match '(?m)^/local/scratch\.md\r?$') -Message 'registration adds the custom DevKit ignore rule'
+
+    Write-DevKitTextFile -Path (Join-Path $RegistrationProject '.devkit/private/custom-source.md') -Content ('# Private source' + [Environment]::NewLine)
+    $RegisterTracked = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'register', '-InventoryPath', '.devkit/private/custom-source.md', '-InventoryTracking', 'devkit-tracked')
+    Write-Check -Condition ($RegisterTracked.ExitCode -eq 0) -Message "register devkit-tracked succeeds: $($RegisterTracked.Output)"
+    $BeforeCommitList = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'list')
+    Write-Check -Condition ($BeforeCommitList.Output -match 'unclassified.*custom-source\.md') -Message 'devkit-tracked registration waits for the private commit'
+    $null = Invoke-TestGit -RepositoryPath (Join-Path $RegistrationProject '.devkit') -Arguments @('add', 'private/custom-source.md', 'private/manifest.json', '.gitignore')
+    $null = Invoke-TestGit -RepositoryPath (Join-Path $RegistrationProject '.devkit') -Arguments @('-c', 'user.name=DevKit', '-c', 'user.email=devkit@example.invalid', 'commit', '-m', 'Register private source')
+    $RegisteredSourceScan = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'scan')
+    Write-Check -Condition ($RegisteredSourceScan.ExitCode -eq 0) -Message 'registered source scan succeeds after commit'
+    $RegisteredSourceList = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'list')
+    Write-Check -Condition ($RegisteredSourceList.Output -match 'devkit-tracked.*custom-source\.md') -Message 'committed registration becomes devkit-tracked'
+
+    $RegistrationDataset = Join-Path $TestRoot 'registration-dataset'
+    New-Item -ItemType Directory -Path $RegistrationDataset -Force | Out-Null
+    Write-DevKitTextFile -Path (Join-Path $RegistrationDataset 'rows.csv') -Content ("id,value`n1,alpha`n")
+    $null = New-DevKitDirectoryLink -LinkPath (Join-Path $RegistrationProject '.devkit/mounts/external') -TargetPath $RegistrationDataset
+    $RegisterExternal = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'register', '-InventoryPath', '.devkit/mounts/external', '-InventoryTracking', 'external-link')
+    Write-Check -Condition ($RegisterExternal.ExitCode -eq 0) -Message "register external-link succeeds: $($RegisterExternal.Output)"
+    $ExternalList = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'list')
+    Write-Check -Condition ($ExternalList.Output -match 'external-link.*\.devkit/mounts/external') -Message 'external-link registration persists after reconciliation'
+    Write-Check -Condition ($ExternalList.Output -notmatch 'rows\.csv') -Message 'external-link registration does not enumerate target contents'
+    $RegistrationVerify = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'verify')
+    Write-Check -Condition ($RegistrationVerify.ExitCode -eq 0) -Message "inventory verify passes after registration: $($RegistrationVerify.Output)"
+
+    Write-DevKitTextFile -Path (Join-Path $RegistrationProject '.env') -Content ('TOKEN=example' + [Environment]::NewLine)
+    $RegisterSecret = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'register', '-InventoryPath', '.env', '-InventoryTracking', 'product-excluded')
+    Write-Check -Condition ($RegisterSecret.ExitCode -eq 4) -Message 'registration refuses secret files'
+    Write-Check -Condition ($RegisterSecret.Output -match 'environment files are secrets') -Message 'secret registration error explains the refusal'
+
+    Write-DevKitTextFile -Path (Join-Path $RegistrationProject 'notes/tracked.md') -Content ('# Already tracked' + [Environment]::NewLine)
+    $null = Invoke-TestGit -RepositoryPath $RegistrationProject -Arguments @('add', 'notes/tracked.md')
+    $null = Invoke-TestGit -RepositoryPath $RegistrationProject -Arguments @('-c', 'user.name=DevKit', '-c', 'user.email=devkit@example.invalid', 'commit', '-m', 'Track registration candidate')
+    $RegisterTrackedViolation = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'register', '-InventoryPath', 'notes/tracked.md', '-InventoryTracking', 'product-excluded')
+    Write-Check -Condition ($RegisterTrackedViolation.ExitCode -eq 4) -Message 'registration refuses a product-tracked candidate'
+    Write-Check -Condition ($RegisterTrackedViolation.Output -match 'Untrack it first') -Message 'tracked registration error explains the owner action'
+
+    Write-DevKitTextFile -Path (Join-Path $RegistrationProject 'notes/outside.md') -Content ('# Outside devkit' + [Environment]::NewLine)
+    $RegisterOutside = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'register', '-InventoryPath', 'notes/outside.md', '-InventoryTracking', 'devkit-tracked')
+    Write-Check -Condition ($RegisterOutside.ExitCode -eq 4) -Message 'devkit-tracked registration refuses a path outside .devkit'
+    $RegisterAlreadyTracked = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'register', '-InventoryPath', '.devkit/private/custom-source.md', '-InventoryTracking', 'devkit-ignored')
+    Write-Check -Condition ($RegisterAlreadyTracked.ExitCode -eq 4) -Message 'devkit-ignored registration refuses an already tracked file'
+    $RegisterEscape = Invoke-DevKit -Arguments @('inventory', '-Path', $RegistrationProject, '-InventoryAction', 'register', '-InventoryPath', '../outside.md', '-InventoryTracking', 'product-excluded')
+    Write-Check -Condition ($RegisterEscape.ExitCode -eq 4) -Message 'registration refuses path traversal'
+
+    Write-Host ''

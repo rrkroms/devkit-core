@@ -357,8 +357,10 @@ collected lifecycle `entries` and adds an `inventory` collection for ordinary
 private tracked files and local-only metadata. `init` creates it, setup refreshes
 it, and `devkit inventory scan|list|status|verify` manages it. Inventory scans
 use live filesystem and Git state without following external links or reading
-secret values. `devkit validate` checks structure; `inventory verify` performs
-the strict live-state comparison. See `docs/INVENTORY.md`.
+secret values. `inventory register` explicitly classifies arbitrary files and
+may add local ignore/exclude rules, but never silently collects or commits them.
+`devkit validate` checks structure; `inventory verify` performs the strict
+live-state comparison. See `docs/INVENTORY.md`.
 
 ## Git excludes
 

@@ -110,7 +110,9 @@ function Get-DevKitInventoryProductRepositoryRoot {
     if ($null -ne $Item -and (Test-DevKitIsLink -Item $Item)) {
         $PathForGit = Split-Path -Parent $FullPath
     }
-    return Get-DevKitPrivateRepositoryRoot -Path $PathForGit
+    $RepositoryRoot = Get-DevKitPrivateRepositoryRoot -Path $PathForGit
+    $global:LASTEXITCODE = 0
+    return $RepositoryRoot
 }
 
 function Get-DevKitInventoryGitPathSet {
@@ -156,6 +158,39 @@ function Get-DevKitInventoryGitPathSet {
     return $Set
 }
 
+function Get-DevKitInventorySafeGitPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)]$Item
+    )
+
+    $FullPath = [string]$Item.FullName
+    if (Test-DevKitIsLink -Item (Get-Item -LiteralPath $FullPath -Force)) {
+        return $FullPath
+    }
+    $Current = Split-Path -Parent $FullPath
+    $LinkPath = ''
+    while (-not [string]::IsNullOrWhiteSpace($Current)) {
+        if (Test-DevKitSamePath -FirstPath $Current -SecondPath $ProjectRoot) {
+            break
+        }
+        $ItemInfo = Get-Item -LiteralPath $Current -Force -ErrorAction SilentlyContinue
+        if ($null -ne $ItemInfo -and (Test-DevKitIsLink -Item $ItemInfo)) {
+            $LinkPath = $Current
+        }
+        $Parent = Split-Path -Parent $Current
+        if ($Parent -eq $Current) {
+            break
+        }
+        $Current = $Parent
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LinkPath)) {
+        return $LinkPath
+    }
+    return $FullPath
+}
+
 function Get-DevKitInventoryGitContext {
     [CmdletBinding()]
     param(
@@ -164,7 +199,10 @@ function Get-DevKitInventoryGitContext {
     )
 
     $DevKitRepository = Join-Path $ProjectRoot '.devkit'
-    $DevKitPaths = @($Items | Where-Object { $_.Path.StartsWith('.devkit/') } | ForEach-Object { $_.Path.Substring('.devkit/'.Length) })
+    $DevKitPaths = @($Items | Where-Object { $_.Path.StartsWith('.devkit/') } | ForEach-Object {
+            $SafePath = Get-DevKitInventorySafeGitPath -ProjectRoot $ProjectRoot -Item $_
+            $SafePath.Substring((Join-Path $ProjectRoot '.devkit').Length + 1) -replace '\\', '/'
+        })
     $DevKitTracked = Get-DevKitInventoryGitPathSet -RepositoryPath $DevKitRepository -Arguments @('ls-files')
     $DevKitIgnored = Get-DevKitInventoryGitPathSet -RepositoryPath $DevKitRepository -Arguments @('check-ignore', '--stdin') -InputLines $DevKitPaths -AllowExitCodeOne -Z
 
@@ -180,7 +218,8 @@ function Get-DevKitInventoryGitContext {
             continue
         }
         $ItemRoots[$Item.Path] = $Root
-        $GitPath = (Get-DevKitRelativePath -RootPath $Root -Path $Item.FullName) -replace '\\', '/'
+        $SafePath = Get-DevKitInventorySafeGitPath -ProjectRoot $ProjectRoot -Item $Item
+        $GitPath = (Get-DevKitRelativePath -RootPath $Root -Path $SafePath) -replace '\\', '/'
         $ItemGitPaths[$Item.Path] = $GitPath
         if (-not $Groups.ContainsKey($Root)) {
             $Groups[$Root] = New-Object System.Collections.ArrayList
@@ -466,6 +505,21 @@ function Get-DevKitInventoryItems {
     }
 
     $Items += @(Get-DevKitInventoryConfiguredItems -ProjectRoot $ProjectRoot -Config $Config)
+    foreach ($Recorded in @(Get-DevKitProperty -Object $Manifest -Name 'inventory' -Default @())) {
+        $RecordedPath = Join-Path $ProjectRoot $Recorded.path
+        $RecordedItem = Get-Item -LiteralPath $RecordedPath -Force -ErrorAction SilentlyContinue
+        if ($null -eq $RecordedItem) {
+            continue
+        }
+        $IsLink = Test-DevKitIsLink -Item $RecordedItem
+        $RawTarget = if ($IsLink) { Get-DevKitLinkTarget -Path $RecordedPath } else { '' }
+        $Items += [pscustomobject]@{
+            Path = [string]$Recorded.path
+            FullName = $RecordedItem.FullName
+            Kind = if ($IsLink) { if ($RecordedItem.PSIsContainer) { 'directory-link' } else { 'file-link' } } elseif ($RecordedItem.PSIsContainer) { 'directory' } else { 'file' }
+            Target = if ($RawTarget) { Get-DevKitInventoryLinkDisplayTarget -ProjectRoot $ProjectRoot -TargetPath $RawTarget } else { '' }
+        }
+    }
     foreach ($Collected in @(Get-DevKitPrivateEntries -Manifest $Manifest)) {
         if ([string]::IsNullOrWhiteSpace($Collected.source)) {
             continue
@@ -484,7 +538,23 @@ function Get-DevKitInventoryItems {
             Target = if ($RawTarget) { Get-DevKitInventoryLinkDisplayTarget -ProjectRoot $ProjectRoot -TargetPath $RawTarget } else { '' }
         }
     }
-    return @($Items | Sort-Object -Property Path, Kind -Unique)
+    $Preferred = @{}
+    $Order = @()
+    foreach ($Item in $Items) {
+        $Key = $Item.Path + '|' + $Item.Kind
+        if (-not $Preferred.ContainsKey($Key)) {
+            $Preferred[$Key] = $Item
+            $Order += $Key
+            continue
+        }
+        $Existing = $Preferred[$Key]
+        $ExistingManagement = [string](Get-DevKitProperty -Object $Existing -Name 'Management' -Default '')
+        $ItemManagement = [string](Get-DevKitProperty -Object $Item -Name 'Management' -Default '')
+        if ([string]::IsNullOrWhiteSpace($ExistingManagement) -and -not [string]::IsNullOrWhiteSpace($ItemManagement)) {
+            $Preferred[$Key] = $Item
+        }
+    }
+    return @($Order | ForEach-Object { $Preferred[$_] })
 }
 
 function Get-DevKitInventoryEntry {
@@ -494,6 +564,7 @@ function Get-DevKitInventoryEntry {
         [Parameter(Mandatory = $true)]$Item,
         [Parameter(Mandatory = $true)][hashtable]$CollectedByDestination,
         [Parameter(Mandatory = $true)][hashtable]$CollectedBySource,
+        [Parameter(Mandatory = $true)][hashtable]$RecordedByPath,
         [string[]]$ExpectedTrackedPaths = @(),
         $GitContext
     )
@@ -519,6 +590,13 @@ function Get-DevKitInventoryEntry {
         $Id = [string]$Collected.id + ':source'
         $GroupId = [string]$Collected.id
         $Management = 'collected-source'
+    }
+
+    if ($RecordedByPath.ContainsKey($RelativePath)) {
+        $Recorded = $RecordedByPath[$RelativePath]
+        if ($Recorded.tracking -eq 'external-link' -and $Item.Kind -in @('file-link', 'directory-link')) {
+            $Tracking = 'external-link'
+        }
     }
 
     $Hash = ''
@@ -566,6 +644,10 @@ function Get-DevKitLiveInventory {
         }
     }
 
+    $RecordedByPath = @{}
+    foreach ($Entry in @(Get-DevKitProperty -Object $Manifest -Name 'inventory' -Default @())) {
+        $RecordedByPath[[string]$Entry.path] = $Entry
+    }
     $Items = @(Get-DevKitInventoryItems -ProjectRoot $ProjectRoot -Config $Config -Manifest $Manifest)
     $GitContext = Get-DevKitInventoryGitContext -ProjectRoot $ProjectRoot -Items $Items
     $Entries = @()
@@ -575,10 +657,156 @@ function Get-DevKitLiveInventory {
             -Item $Item `
             -CollectedByDestination $CollectedByDestination `
             -CollectedBySource $CollectedBySource `
+            -RecordedByPath $RecordedByPath `
             -ExpectedTrackedPaths $ExpectedTrackedPaths `
             -GitContext $GitContext
     }
     return @($Entries | Sort-Object -Property path, kind -Unique)
+}
+
+function Resolve-DevKitInventoryRegistrationPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Path
+    )
+
+    $Value = $Path.Trim()
+    if ([string]::IsNullOrWhiteSpace($Value) -or $Value -match '[\x00-\x1f]') {
+        throw (New-DevKitExitException -ExitCode 4 -Message 'Inventory registration requires a safe project-relative path.')
+    }
+    $Normalized = $Value -replace '\\', '/'
+    if ([System.IO.Path]::IsPathRooted($Normalized) -or $Normalized.Contains(':') -or $Normalized -match '(^|/)\.\.(/|$)') {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Inventory path must stay inside the project: '$Path'")
+    }
+    $FullPath = Get-DevKitNormalizedPath -Path (Join-Path $ProjectRoot $Normalized)
+    if (-not (Test-DevKitPathWithin -ParentPath $ProjectRoot -ChildPath $FullPath)) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Inventory path must stay inside the project: '$Path'")
+    }
+    if ($Normalized -match '(^|/)\.git(/|$)') {
+        throw (New-DevKitExitException -ExitCode 4 -Message 'Refusing to register Git metadata.')
+    }
+    return $FullPath
+}
+
+function New-DevKitInventoryRegistration {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link')][string]$Tracking
+    )
+
+    $FullPath = Resolve-DevKitInventoryRegistrationPath -ProjectRoot $ProjectRoot -Path $Path
+    $Item = Get-Item -LiteralPath $FullPath -Force -ErrorAction SilentlyContinue
+    if ($null -eq $Item) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Inventory path not found: '$FullPath'")
+    }
+    $IsLink = Test-DevKitIsLink -Item $Item
+    if ($IsLink -and -not $Item.PSIsContainer) {
+        $Items = @([pscustomobject]@{ FullName = $Item.FullName; Kind = 'file-link' })
+    }
+    elseif ($IsLink) {
+        $Items = @([pscustomobject]@{ FullName = $Item.FullName; Kind = 'directory-link' })
+    }
+    elseif (-not $Item.PSIsContainer) {
+        $Items = @([pscustomobject]@{ FullName = $Item.FullName; Kind = 'file' })
+    }
+    else {
+        $Items = @(Get-DevKitInventoryTreeItems -ProjectRoot $ProjectRoot -Root $FullPath -RelativeBase '')
+    }
+    if ($Items.Count -eq 0) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "No files found to register under '$FullPath'.")
+    }
+
+    $RelativePaths = @()
+    foreach ($InventoryItem in $Items) {
+        $Leaf = Split-Path -Leaf $InventoryItem.FullName
+        $Reason = Get-DevKitPrivateSensitiveReason -Name $Leaf
+        if (-not [string]::IsNullOrWhiteSpace($Reason)) {
+            throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to register '$Leaf': $Reason.")
+        }
+        $Relative = Get-DevKitInventoryRelativePath -ProjectRoot $ProjectRoot -Path $InventoryItem.FullName
+        $RelativePaths += $Relative
+        $CurrentTracking = Get-DevKitInventoryTracking -ProjectRoot $ProjectRoot -RelativePath $Relative
+        if ($CurrentTracking -eq 'product-tracked-violation') {
+            throw (New-DevKitExitException -ExitCode 4 -Message "Refusing to register a product-tracked private candidate: '$Relative'. Untrack it first.")
+        }
+    }
+
+    switch ($Tracking) {
+        'devkit-tracked' {
+            foreach ($Relative in $RelativePaths) {
+                if (-not $Relative.StartsWith('.devkit/')) {
+                    throw (New-DevKitExitException -ExitCode 4 -Message "devkit-tracked registration requires a path under .devkit; use private collect or product-excluded for '$Relative'.")
+                }
+                $CurrentTracking = Get-DevKitInventoryTracking -ProjectRoot $ProjectRoot -RelativePath $Relative
+                if ($CurrentTracking -eq 'devkit-ignored') {
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Cannot mark '$Relative' as devkit-tracked because it is explicitly ignored. Reconcile the ignore rule first.")
+                }
+            }
+        }
+        'devkit-ignored' {
+            $RepositoryPath = Join-Path $ProjectRoot '.devkit'
+            $Entries = @()
+            foreach ($Relative in $RelativePaths) {
+                if (-not $Relative.StartsWith('.devkit/')) {
+                    throw (New-DevKitExitException -ExitCode 4 -Message "devkit-ignored registration requires a path under .devkit: '$Relative'")
+                }
+                $CurrentTracking = Get-DevKitInventoryTracking -ProjectRoot $ProjectRoot -RelativePath $Relative
+                if ($CurrentTracking -eq 'devkit-tracked') {
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Cannot ignore a file already tracked by DevKit Git: '$Relative'. Untrack it first.")
+                }
+                $Entries += '/' + $Relative.Substring('.devkit/'.Length)
+            }
+            $null = Add-DevKitProjectGitIgnoreEntries -RepositoryPath $RepositoryPath -Entries $Entries
+        }
+        'product-excluded' {
+            $ExcludeGroups = @{}
+            foreach ($Relative in $RelativePaths) {
+                if ($Relative.StartsWith('.devkit/')) {
+                    continue
+                }
+                $RepositoryRoot = Get-DevKitInventoryProductRepositoryRoot -ProjectRoot $ProjectRoot -RelativePath $Relative
+                if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Cannot exclude '$Relative' because no product Git repository was found.")
+                }
+                $Full = Join-Path $ProjectRoot $Relative
+                if (-not $ExcludeGroups.ContainsKey($RepositoryRoot)) {
+                    $ExcludeGroups[$RepositoryRoot] = @()
+                }
+                $ExcludeGroups[$RepositoryRoot] += Get-DevKitExcludeEntry -BasePath $RepositoryRoot -TargetPath $Full
+            }
+            if ($ExcludeGroups.Count -eq 0) {
+                throw (New-DevKitExitException -ExitCode 4 -Message 'product-excluded registration requires a path outside .devkit.')
+            }
+            foreach ($RepositoryRoot in $ExcludeGroups.Keys) {
+                $null = Add-DevKitGitExcludeEntries -RepositoryPath $RepositoryRoot -Entries $ExcludeGroups[$RepositoryRoot]
+            }
+        }
+        'external-link' {
+            if (-not $IsLink) {
+                throw (New-DevKitExitException -ExitCode 4 -Message 'external-link registration requires an existing file or directory link.')
+            }
+        }
+    }
+
+    $Manifest = New-DevKitInventoryScan -ProjectRoot $ProjectRoot
+    if ($Tracking -eq 'external-link') {
+        foreach ($Entry in @($Manifest.inventory)) {
+            if ($Entry.path -in $RelativePaths) {
+                $Entry.tracking = 'external-link'
+            }
+        }
+        Write-DevKitPrivateManifest -ProjectRoot $ProjectRoot -Manifest $Manifest
+    }
+    Write-Host "OK  Registered $($RelativePaths.Count) inventory entries as $Tracking (no commit)." -ForegroundColor Green
+    return [pscustomobject]@{
+        Path    = $Path
+        Tracking = $Tracking
+        Count   = $RelativePaths.Count
+        Manifest = $Manifest
+    }
 }
 
 function New-DevKitInventoryScan {
@@ -600,6 +828,7 @@ function New-DevKitInventoryScan {
     }
     Write-DevKitPrivateManifest -ProjectRoot $ProjectRoot -Manifest $Manifest
     Write-Host "OK  Private inventory: $(@($Manifest.inventory).Count) entries -> $(Get-DevKitPrivateManifestPath -ProjectRoot $ProjectRoot)" -ForegroundColor Green
+    $global:LASTEXITCODE = 0
     return $Manifest
 }
 
@@ -654,6 +883,7 @@ function Get-DevKitInventoryComparison {
             $Results += [pscustomobject]@{ State = 'product-tracking-violation'; Path = $Path; Detail = 'Private candidate is tracked by product Git.' }
         }
     }
+    $global:LASTEXITCODE = 0
     return @($Results | Sort-Object -Property State, Path -Unique)
 }
 

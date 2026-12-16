@@ -298,6 +298,8 @@ adding private documents, local tool config or collected data, run:
 devkit inventory -Path C:\dev\my-project -InventoryAction scan
 devkit inventory -Path C:\dev\my-project -InventoryAction status
 devkit inventory -Path C:\dev\my-project -InventoryAction verify
+devkit inventory -Path C:\dev\my-project -InventoryAction register `
+  -InventoryPath notes/custom.md -InventoryTracking product-excluded
 ```
 
 `scan` updates the manifest without committing it. `status` reports drift and

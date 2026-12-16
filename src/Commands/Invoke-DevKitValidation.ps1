@@ -681,5 +681,6 @@ function Invoke-DevKitValidation {
     }
 
     Write-Host ''
+    $global:LASTEXITCODE = 0
     Write-Host 'DevKit validation passed.' -ForegroundColor Green
 }

@@ -124,6 +124,40 @@ function Set-DevKitProjectGitIgnore {
     return $Path
 }
 
+function Add-DevKitProjectGitIgnoreEntries {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RepositoryPath,
+        [Parameter(Mandatory = $true)][string[]]$Entries
+    )
+
+    $Path = Join-Path $RepositoryPath '.gitignore'
+    $Lines = @()
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $Lines = @([System.IO.File]::ReadAllLines($Path))
+    }
+    $Existing = @{}
+    foreach ($Line in $Lines) {
+        $Existing[$Line.Trim()] = $true
+    }
+    $Changed = $false
+    foreach ($Entry in $Entries) {
+        $Normalized = ([string]$Entry).Trim() -replace '\\', '/'
+        if (-not $Normalized.StartsWith('/') -or $Normalized -match '[\x00-\x1f]' -or $Normalized -match '(^|/)\.\.(/|$)') {
+            throw "Unsafe DevKit ignore entry: '$Entry'"
+        }
+        if (-not $Existing.ContainsKey($Normalized)) {
+            $Lines += $Normalized
+            $Existing[$Normalized] = $true
+            $Changed = $true
+        }
+    }
+    if ($Changed) {
+        Write-DevKitTextFile -Path $Path -Content ((($Lines -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine))
+    }
+    return $Path
+}
+
 function Get-DevKitProjectGitIgnoreMissing {
     [CmdletBinding()]
     param(

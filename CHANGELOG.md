@@ -92,6 +92,13 @@
   on-demand `project-devkit/inventory.md` procedure teaches content-review and
   tracking recommendations (`project-git`, `devkit-git`, `local-only`, `blocked`
   and `unclassified`).
+- Added explicit inventory registration. `devkit inventory register` classifies
+  arbitrary files as `devkit-tracked`, `devkit-ignored`, `product-excluded` or
+  `external-link` without silently collecting, staging or publishing content.
+  Registration can add local ignore/exclude rules, refuses secret containers,
+  unsafe paths and product-tracked candidates, preserves external-link
+  classification across scans, and requires a separate approved private commit
+  for `devkit-tracked` sources.
 
 ## 0.3.0
 

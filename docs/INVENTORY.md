@@ -32,6 +32,8 @@ devkit inventory -Path C:\dev\my-project -InventoryAction scan
 devkit inventory -Path C:\dev\my-project -InventoryAction list
 devkit inventory -Path C:\dev\my-project -InventoryAction status
 devkit inventory -Path C:\dev\my-project -InventoryAction verify
+devkit inventory -Path C:\dev\my-project -InventoryAction register `
+  -InventoryPath notes/custom.md -InventoryTracking product-excluded
 ```
 
 - `scan` rebuilds the live inventory and writes the manifest. It does not stage
@@ -40,6 +42,15 @@ devkit inventory -Path C:\dev\my-project -InventoryAction verify
 - `status` is read-only and reports differences between live and recorded state.
 - `verify` is read-only and validates collected lifecycle data, manifest fields,
   hashes, links and tracking classes. It exits `2` on a violation.
+- `register` explicitly classifies a project-relative file or directory:
+  - `devkit-tracked` (alias `devkit-git`) records a path under `.devkit` for a
+    later private commit; it stays `unclassified` until that commit.
+  - `devkit-ignored` (alias `local-only`) adds a custom ignore rule to
+    `.devkit/.gitignore` and never stages the content.
+  - `product-excluded` adds the path to the appropriate product repository's
+    local `.git/info/exclude` and refuses a path already tracked by product Git.
+  - `external-link` records an existing link without following or copying its
+    target. It persists across later scans.
 
 `devkit validate` checks schema and inventory-entry structure. It does not
 require every unclassified file to be committed. Use `inventory verify` when a
@@ -133,10 +144,16 @@ private Git.
 
 ## Registration and history
 
+Use `inventory register` to classify a file without collecting it. Registration
+validates the path, refuses known secret containers and product-tracked
+candidates, and never silently stages or publishes content. It may add an
+explicit local ignore/exclude rule as described above. A private commit is still
+a separate approved `devkit git` operation.
+
 Use `devkit private collect` for arbitrary files that need the full
 source/link/hash lifecycle. Directly created private files can also be committed
 through `devkit git` after review; that manual route does not create collected
-lifecycle entries. Registration never silently stages or publishes content.
+lifecycle entries.
 
 If a private candidate is already product-tracked, stop and ask the owner for an
 untracking/history decision. An ignore rule does not untrack the file or erase

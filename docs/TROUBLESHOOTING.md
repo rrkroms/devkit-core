@@ -169,10 +169,16 @@ devkit inventory -Path C:\dev\my-project -InventoryAction verify
 ```
 
 `unclassified` means DevKit cannot prove the intended tracking class. Do not
-publish it. Use `devkit private collect`, an explicit local exclude, a local-only
-path or an approved private commit. `product-tracking-violation` means a private
-candidate is already product-tracked; untracking and any history cleanup is a
-separate owner decision.
+publish it. Use `devkit private collect`, `inventory register`, an explicit local
+exclude, a local-only path or an approved private commit. For example:
+
+```powershell
+devkit inventory -Path C:\dev\my-project -InventoryAction register `
+  -InventoryPath notes/custom.md -InventoryTracking product-excluded
+```
+
+`product-tracking-violation` means a private candidate is already
+product-tracked; untracking and any history cleanup is a separate owner decision.
 
 ## Mandatory skill is not ready or has drift
 

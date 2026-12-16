@@ -5,10 +5,24 @@ function Invoke-DevKitInventory {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][ValidateSet('scan', 'list', 'status', 'verify')][string]$InventoryAction
+        [Parameter(Mandatory = $true)][ValidateSet('scan', 'list', 'status', 'verify', 'register')][string]$InventoryAction,
+        [string]$InventoryPath,
+        [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')][string]$InventoryTracking = 'devkit-ignored'
     )
 
     switch ($InventoryAction) {
+        'register' {
+            if ([string]::IsNullOrWhiteSpace($InventoryPath)) {
+                throw 'Pass -InventoryPath with the project-relative file or directory to register.'
+            }
+            $Tracking = switch ($InventoryTracking) {
+                'devkit-git' { 'devkit-tracked' }
+                'local-only' { 'devkit-ignored' }
+                default { $InventoryTracking }
+            }
+            $Result = New-DevKitInventoryRegistration -ProjectRoot $ProjectRoot -Path $InventoryPath -Tracking $Tracking
+            Write-Host "Registered $($Result.Count) entries as $Tracking. Review and commit through devkit git when appropriate."
+        }
         'scan' {
             $Manifest = New-DevKitInventoryScan -ProjectRoot $ProjectRoot
             Write-Host "Inventory updated: $(Get-DevKitPrivateManifestPath -ProjectRoot $ProjectRoot)"

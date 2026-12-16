@@ -377,11 +377,15 @@ devkit inventory -Path C:\dev\my-project -InventoryAction scan
 devkit inventory -Path C:\dev\my-project -InventoryAction list
 devkit inventory -Path C:\dev\my-project -InventoryAction status
 devkit inventory -Path C:\dev\my-project -InventoryAction verify
+devkit inventory -Path C:\dev\my-project -InventoryAction register `
+  -InventoryPath notes/custom.md -InventoryTracking product-excluded
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-InventoryAction` | `status` | `scan`, `list`, `status` or `verify` |
+| `-InventoryAction` | `status` | `scan`, `list`, `status`, `verify` or `register` |
+| `-InventoryPath` | none | Project-relative file or directory for `register` |
+| `-InventoryTracking` | `devkit-ignored` | `devkit-tracked`, `devkit-ignored`, `product-excluded`, `external-link`, `devkit-git` or `local-only` |
 
 `scan` updates the manifest but does not commit it. `list` prints recorded
 entries. `status` reports live-versus-recorded differences without changing
@@ -389,6 +393,12 @@ files. `verify` validates collected lifecycle entries, hashes, links and
 tracking classes and exits `2` on failure. `init` creates the manifest, `setup`
 refreshes it, and `private collect` updates both the lifecycle entries and the
 unified inventory.
+
+`register` explicitly classifies a file without collecting or committing it.
+`devkit-tracked` (`devkit-git`) records a private source for a later commit;
+`devkit-ignored` (`local-only`) adds a DevKit ignore rule; `product-excluded`
+adds a local product exclude; `external-link` records only the link. Secret
+containers, product-tracked candidates and unsafe paths are refused.
 
 Inventory classes include `devkit-tracked`, `devkit-ignored`,
 `product-excluded`, `product-tracked-violation`, `external-link` and
