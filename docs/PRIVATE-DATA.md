@@ -215,9 +215,11 @@ Each manifest entry records:
 }
 ```
 
-The manifest schema is `2`; a schema 1 manifest is still read but is rewritten
-as schema 2 on the next change. `kind` is `file` or `directory`; `linkType` is
-`file` or `entry-folder`. `status` is:
+The manifest schema is `3`; schemas 1 and 2 are still read, and the next
+inventory scan or collection writes schema 3. The same file also contains the
+unified inventory of private inputs and local-only metadata; see
+`docs/INVENTORY.md`. `kind` is `file` or `directory`; `linkType` is `file` or
+`entry-folder`. `status` is:
 
 | Status | Meaning |
 |---|---|

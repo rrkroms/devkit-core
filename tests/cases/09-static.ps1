@@ -7,6 +7,7 @@
     Write-Check -Condition (-not ($SourceHelp.Output -match '(?m)^\s*devkit-git\.ps1\s+--devkit-project')) -Message 'source help has no bare devkit-git command'
     Write-Check -Condition (-not ($SourceHelp.Output -match '(?m)^\s*devkit\.ps1\s+(init|setup|validate|doctor|git|private|skills|update|report|version)')) -Message 'source help has no bare devkit.ps1 command'
     Write-Check -Condition ($SourceHelp.Output.Contains('<runtime>\devkit-git.ps1')) -Message 'source help locates the runtime gateway'
+    Write-Check -Condition ($SourceHelp.Output -match '(?m)^\s*devkit inventory\s+-Path') -Message 'source help shows the inventory command'
 
     $SourceGatewayHelp = Invoke-DevKitScript -ScriptPath (Join-Path $DevKitRoot 'devkit-git.ps1') -Arguments @('--devkit-help')
     Write-Check -Condition ($SourceGatewayHelp.ExitCode -eq 0) -Message 'source gateway help exits 0'
@@ -47,6 +48,9 @@
     Write-Check -Condition ($DocText.Contains('templates/tools.json')) -Message 'docs document the packaged source tool registry'
     Write-Check -Condition ($DocText.Contains('Existing tool-folder migration')) -Message 'docs document real tool-folder migration'
     Write-Check -Condition ($DocText.Contains('/profile/tools/')) -Message 'docs document the local-only profile overlay ignore'
+    Write-Check -Condition ($DocText.Contains('devkit inventory')) -Message 'docs document the inventory command'
+    Write-Check -Condition ($DocText.Contains('.devkit/private/manifest.json')) -Message 'docs locate the unified inventory manifest'
+    Write-Check -Condition ($DocText.Contains('unclassified')) -Message 'docs explain unclassified inventory entries'
     Write-Check -Condition ($DocText.Contains('Always-loaded context')) -Message 'docs explain the always-loaded context boundary'
 
     $SourceToolRegistryPath = Join-Path $DevKitRoot 'templates/tools.json'
@@ -70,10 +74,10 @@
     $ContextTemplatePaths = @(Get-ChildItem -LiteralPath $ContextTemplateRoot -File -Filter '*.md' |
             Where-Object { $_.Name -notin @('AGENT.md', 'AGENT.openclaude.md') } |
             Sort-Object Name | ForEach-Object { $_.FullName })
-    foreach ($ContextName in @('git.md', 'private-data.md', 'reports.md', 'setup.md')) {
+    foreach ($ContextName in @('git.md', 'private-data.md', 'inventory.md', 'reports.md', 'setup.md')) {
         Assert-Path -Path (Join-Path $ContextTemplateRoot $ContextName) -Label "agent context template $ContextName"
     }
-    Write-Check -Condition ($ContextTemplatePaths.Count -eq 4) -Message 'project-devkit has one context template per task area'
+    Write-Check -Condition ($ContextTemplatePaths.Count -eq 5) -Message 'project-devkit has one context template per task area'
     $PromptText = (@($AgentTemplatePaths | ForEach-Object { [System.IO.File]::ReadAllText($_) }) -join "`n")
     $ContextText = (@($ContextTemplatePaths | ForEach-Object { [System.IO.File]::ReadAllText($_) }) -join "`n")
     $AgentText = $PromptText + "`n" + $ContextText
@@ -91,7 +95,7 @@
         $Prompt = [System.IO.File]::ReadAllText($AgentTemplatePath)
         $PromptLabel = (Split-Path -Leaf (Split-Path -Parent $AgentTemplatePath)) + '/' + [System.IO.Path]::GetFileName($AgentTemplatePath)
         Write-Check -Condition ($Prompt.Length -le 6000) -Message "$PromptLabel stays within the 6000-character budget ($($Prompt.Length))"
-        foreach ($ContextName in @('git.md', 'private-data.md', 'reports.md', 'setup.md')) {
+        foreach ($ContextName in @('git.md', 'private-data.md', 'inventory.md', 'reports.md', 'setup.md')) {
             $Route = ".devkit/generated/agents/project-devkit/$ContextName"
             Write-Check -Condition ($Prompt.Contains($Route)) -Message "$PromptLabel routes to $ContextName"
         }
@@ -114,6 +118,10 @@
     Write-Check -Condition ($AgentText.Contains('-PrivateAction restore')) -Message 'agent templates use the literal private restore action'
     Write-Check -Condition ($AgentText.Contains('-PrivateAction verify')) -Message 'agent templates use the literal private verify action'
     Write-Check -Condition ($AgentText.Contains('devkit report -ReportAction send')) -Message 'agent templates use the literal report send action'
+    Write-Check -Condition ($AgentText.Contains('devkit inventory -InventoryAction scan')) -Message 'agent templates use the literal inventory scan action'
+    Write-Check -Condition ($AgentText.Contains('project-git')) -Message 'agent templates recommend public product tracking when appropriate'
+    Write-Check -Condition ($AgentText.Contains('devkit-git')) -Message 'agent templates recommend private DevKit tracking when appropriate'
+    Write-Check -Condition ($AgentText.Contains('unclassified')) -Message 'agent templates leave uncertain classifications unresolved'
     Write-Check -Condition (-not ($AgentText -match '`devkit skills (list|add|remove|status)`')) -Message 'agent templates do not use skills shorthand'
     Write-Check -Condition (-not ($AgentText -match '`private (prune|restore|verify)`')) -Message 'agent templates do not use private shorthand'
     Write-Check -Condition (-not ($AgentText -match '`report send`')) -Message 'agent templates do not use report send shorthand'
@@ -124,7 +132,7 @@
     Write-Check -Condition (-not ($DocText -match '(?m)^\s*devkit\.ps1\s+(private|report|setup|validate|doctor|update|skills|version|git)')) -Message 'docs do not call a bare devkit.ps1 command'
 
     $DocIndex = [System.IO.File]::ReadAllText((Join-Path $DocRoot 'README.md'))
-    foreach ($DocName in @('GETTING-STARTED.md', 'COMMANDS.md', 'CONFIGURATION.md', 'ARCHITECTURE.md', 'PRIVATE-DATA.md', 'TROUBLESHOOTING.md')) {
+    foreach ($DocName in @('GETTING-STARTED.md', 'COMMANDS.md', 'CONFIGURATION.md', 'ARCHITECTURE.md', 'PRIVATE-DATA.md', 'INVENTORY.md', 'TROUBLESHOOTING.md')) {
         Write-Check -Condition ($DocIndex.Contains($DocName)) -Message "docs index links $DocName"
         Assert-Path -Path (Join-Path $DocRoot $DocName) -Label "documentation file $DocName"
     }

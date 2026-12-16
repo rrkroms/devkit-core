@@ -316,8 +316,10 @@ All fields are optional.
 - Secret names must match `^[A-Za-z_][A-Za-z0-9_]*$`. Values are never stored.
 
 `devkit private collect` is the separate move-and-link flow for existing data.
-It writes `.devkit/private/manifest.json` and is not configured here. See
-`docs/PRIVATE-DATA.md`.
+It writes `.devkit/private/manifest.json` and is not configured here. There is no
+`privateData.files[]` arbitrary-file allowlist. The manifest also holds the
+unified inventory of private inputs and local-only metadata; see
+`docs/PRIVATE-DATA.md` and `docs/INVENTORY.md`.
 
 ### `tools`
 

@@ -24,8 +24,9 @@ function New-DevKitPrivateManifest {
     param()
 
     return [pscustomobject]@{
-        schema  = 2
-        entries = @()
+        schema    = 3
+        entries   = @()
+        inventory = @()
     }
 }
 
@@ -58,13 +59,14 @@ function Read-DevKitPrivateManifest {
 
     $SchemaValue = Get-DevKitProperty -Object $Raw -Name 'schema'
     $SchemaNumber = 0
-    if ($null -eq $SchemaValue -or -not [int]::TryParse([string]$SchemaValue, [ref]$SchemaNumber) -or $SchemaNumber -notin @(1, 2)) {
-        throw "Private data manifest '$Path' has unsupported schema '$SchemaValue'. Expected 1 or 2."
+    if ($null -eq $SchemaValue -or -not [int]::TryParse([string]$SchemaValue, [ref]$SchemaNumber) -or $SchemaNumber -notin @(1, 2, 3)) {
+        throw "Private data manifest '$Path' has unsupported schema '$SchemaValue'. Expected 1, 2 or 3."
     }
 
     return [pscustomobject]@{
-        schema  = $SchemaNumber
-        entries = @(Get-DevKitProperty -Object $Raw -Name 'entries' -Default @())
+        schema    = $SchemaNumber
+        entries   = @(Get-DevKitProperty -Object $Raw -Name 'entries' -Default @())
+        inventory = @(Get-DevKitProperty -Object $Raw -Name 'inventory' -Default @())
     }
 }
 
@@ -700,8 +702,10 @@ function Invoke-DevKitPrivateCollect {
 
     $Entries += $Entry
     $Manifest.entries = @($Entries)
-    $Manifest.schema = 2
+    $Manifest.schema = 3
     Write-DevKitPrivateManifest -ProjectRoot $ProjectRoot -Manifest $Manifest
+    $ExpectedTrackedPaths = @($DestinationRelative, '.devkit/private/manifest.json')
+    $null = New-DevKitInventoryScan -ProjectRoot $ProjectRoot -ExpectedTrackedPaths $ExpectedTrackedPaths
 
     $CommitPaths = @('private/manifest.json')
     $CommitPath = Get-DevKitPrivateRepositoryRelativePath -ProjectRoot $ProjectRoot -Path $DestinationFull

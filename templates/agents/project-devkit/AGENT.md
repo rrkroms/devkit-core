@@ -36,6 +36,9 @@ permissions:
     resource: "*devkit.ps1 private*"
     effect: allow
   - action: shell
+    resource: "*devkit.ps1 inventory*"
+    effect: allow
+  - action: shell
     resource: "*devkit.ps1 report*"
     effect: allow
   - action: shell
@@ -116,6 +119,8 @@ Read only the context files for the current task. Do not read all files.
   read `.devkit/generated/agents/project-devkit/git.md`.
 - Private data, collect, prune, restore, secrets or datasets:
   read `.devkit/generated/agents/project-devkit/private-data.md`.
+- Inventory, content classification or tracking review:
+  read `.devkit/generated/agents/project-devkit/inventory.md`.
 - Reports, issues or send:
   read `.devkit/generated/agents/project-devkit/reports.md`.
 - Setup, validate, doctor, update or skills:

@@ -316,6 +316,7 @@ function Invoke-DevKitSetup {
         })
     }
     Write-DevKitConfig -Config $State -Path $StatePath
+    $null = New-DevKitInventoryScan -ProjectRoot $ProjectRoot
 
     Write-Host ''
     Write-Host "Setup complete for '$ProjectId'." -ForegroundColor Green

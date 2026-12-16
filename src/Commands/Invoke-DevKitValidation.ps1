@@ -453,6 +453,7 @@ function Invoke-DevKitValidation {
 
     $ProjectGit = Assert-DevKitProjectGitRepository -ProjectRoot $ProjectRoot
     Assert-DevKitPrivateManifest -ProjectRoot $ProjectRoot
+    Assert-DevKitInventoryManifest -ProjectRoot $ProjectRoot
     Assert-DevKitSkills -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
 
     $GeneratedRoot = Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot

@@ -190,6 +190,8 @@ function Initialize-DevKitProject {
     }
 
     Write-DevKitConfig -Config $Config -Path $ConfigPath
+    $PrivateManifest = New-DevKitPrivateManifest
+    Write-DevKitPrivateManifest -ProjectRoot $ProjectRoot -Manifest $PrivateManifest
 
     if ($EngineMode -eq 'portable') {
         $EngineDestination = Join-Path $DevKitDir 'engine'

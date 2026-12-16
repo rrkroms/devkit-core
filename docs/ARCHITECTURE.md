@@ -168,7 +168,9 @@ edits the config first.
 16. Link each configured `link` folder at its target, validate each `manage`
     target, and add the target to the nearest Git exclude when requested.
 17. Write `.devkit/state.json` with the config hash.
-18. Run validation unless `-SkipValidate` is set.
+18. Refresh the unified private-data inventory in
+    `.devkit/private/manifest.json`.
+19. Run validation unless `-SkipValidate` is set.
 
 Generated directories are rebuilt on every `setup`. Links and regular files that
 already match are left unchanged. Installed skill content is reproducible;
@@ -190,6 +192,9 @@ already match are left unchanged. Installed skill content is reproducible;
    `manage` target exists, and its Git exclude is present.
 10. Check mandatory skills are installed and match their lock entries.
 11. Recompute the config hash and compare it with `.devkit/state.json`.
+12. Check collected lifecycle entries and schema 3 inventory structure. The
+    separate `devkit inventory verify` command performs the strict live-state
+    comparison.
 
 Validation does not repair anything. It tells the user to run `setup` or
 `setup -Force`. Uncommitted DevKit changes are reported as a warning. A
@@ -346,6 +351,14 @@ a file link back at its original path; a directory gets one entry-folder
 junction. The operation stages the copy, verifies SHA-256 hashes, writes the
 manifest, adds the local exclude and rolls back on failure. Default caps are
 100 MiB per file and 500 MiB per operation; `-Force` bypasses them.
+
+The same manifest is also the unified private-data inventory. Schema 3 keeps the
+collected lifecycle `entries` and adds an `inventory` collection for ordinary
+private tracked files and local-only metadata. `init` creates it, setup refreshes
+it, and `devkit inventory scan|list|status|verify` manages it. Inventory scans
+use live filesystem and Git state without following external links or reading
+secret values. `devkit validate` checks structure; `inventory verify` performs
+the strict live-state comparison. See `docs/INVENTORY.md`.
 
 ## Git excludes
 

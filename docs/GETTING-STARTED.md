@@ -288,6 +288,24 @@ back, use `devkit private collect`. A file becomes a file link; a directory
 becomes one entry-folder junction. See `docs/PRIVATE-DATA.md` for the state
 model, size caps and prune/restore rules.
 
+## Private-data inventory
+
+`init` creates `.devkit/private/manifest.json` with schema 3. Setup refreshes
+its unified inventory of private tracked inputs and local-only metadata. After
+adding private documents, local tool config or collected data, run:
+
+```powershell
+devkit inventory -Path C:\dev\my-project -InventoryAction scan
+devkit inventory -Path C:\dev\my-project -InventoryAction status
+devkit inventory -Path C:\dev\my-project -InventoryAction verify
+```
+
+`scan` updates the manifest without committing it. `status` reports drift and
+`verify` performs the strict check. Development documents such as `ROADMAP.md`,
+`TODO.md`, `TASK.md`, `AGENT.md` and the docs-manager `_PLAN.md` are included;
+technical specs such as `TASK_LIFECYCLE.md` are not personal task notes. See
+`docs/INVENTORY.md` for all classes and content-review rules.
+
 ## Skills
 
 `setup` installs every `mandatory` skill in the engine's

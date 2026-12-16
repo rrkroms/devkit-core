@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'private', 'skills', 'update', 'report', 'version', 'help')]
+    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'private', 'inventory', 'skills', 'update', 'report', 'version', 'help')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
@@ -43,6 +43,9 @@ param(
 
     [ValidateSet('collect', 'verify', 'prune', 'restore', 'list')]
     [string]$PrivateAction = 'list',
+
+    [ValidateSet('scan', 'list', 'status', 'verify')]
+    [string]$InventoryAction = 'status',
 
     [string]$PrivateSource,
 
@@ -96,6 +99,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit doctor   [-Path <project>]'
     Write-Host '  devkit git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit private  -Path <project> -PrivateAction <action> [options]'
+    Write-Host '  devkit inventory -Path <project> [-InventoryAction scan|list|status|verify]'
     Write-Host '  devkit skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
     Write-Host '  devkit update   -Path <project> [-Force]'
     Write-Host '  devkit report   -Path <project> [-ReportAction write|send|list] [options]'
@@ -136,6 +140,10 @@ function Show-DevKitHelp {
     Write-Host '  -PrivateAll                Select every collected entry'
     Write-Host '  -Approve                   Approve the copy commit, prune or restore'
     Write-Host ''
+    Write-Host 'Inventory:'
+    Write-Host '  -InventoryAction <action>  status (default) | scan | list | verify'
+    Write-Host '  scan updates .devkit/private/manifest.json; it does not commit.'
+    Write-Host ''
     Write-Host 'Skills:'
     Write-Host '  -SkillAction <action>      list (default) | add | remove | status'
     Write-Host '  -SkillId <id>              Catalog skill id for add or remove'
@@ -171,7 +179,7 @@ try {
     # Commands that need Git must fail with exit code 5 (missing runtime
     # dependency) when Git is not installed.
     $RequiresGit = $false
-    if ($Command -in 'init', 'setup', 'git') {
+    if ($Command -in 'init', 'setup', 'git', 'inventory') {
         $RequiresGit = $true
     }
     if ($Command -eq 'private' -and $PrivateAction -in 'collect', 'prune', 'restore') {
@@ -394,6 +402,10 @@ try {
                     }
                 }
             }
+        }
+        'inventory' {
+            $ProjectRoot = Resolve-DevKitProjectRootPath -Path $Path
+            Invoke-DevKitInventory -ProjectRoot $ProjectRoot -InventoryAction $InventoryAction
         }
         'skills' {
             $SkillArguments = @{

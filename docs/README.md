@@ -7,6 +7,7 @@
 | [Configuration](CONFIGURATION.md) | Users | Schema 2 fields, placeholders, validation rules |
 | [Architecture](ARCHITECTURE.md) | Maintainers | Roles, package, runtime flow, Git gateway, links, state, safety |
 | [Private data](PRIVATE-DATA.md) | Users | Private docs, datasets, secrets, collect/prune/restore |
+| [Inventory](INVENTORY.md) | Users and maintainers | Unified private-data inventory, classification, scan/status/verify |
 | [Troubleshooting](TROUBLESHOOTING.md) | Users | Common failures and recovery |
 
 ## Reading order

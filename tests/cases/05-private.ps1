@@ -413,6 +413,118 @@
     Write-Check -Condition ($RollbackError -match 'forced link failure') -Message 'link failure is reported'
     Assert-Content -Path $RollbackSource -Pattern 'rollback body' -Label 'rollback restores the source file'
     Assert-NoPath -Path (Join-Path $PrivateRollback '.devkit/private/collected/rollback.txt') -Label 'rollback removes the store copy'
-    Assert-NoPath -Path (Join-Path $PrivateRollback '.devkit/private/manifest.json') -Label 'rollback leaves no manifest entry'
+    $RollbackManifest = Read-DevKitPrivateManifest -ProjectRoot $PrivateRollback
+    Write-Check -Condition (@($RollbackManifest.entries).Count -eq 0) -Message 'rollback leaves no collected manifest entries'
+
+    Write-Host ''
+    Write-Host 'Test: unified private inventory' -ForegroundColor Cyan
+    $InventoryProject = Join-Path $TestRoot 'inventory-project'
+    New-TestGitRepository -Path $InventoryProject
+    $InventoryDataset = Join-Path $TestRoot 'inventory-dataset-source'
+    Write-DevKitTextFile -Path (Join-Path $InventoryDataset 'rows.csv') -Content ("id,value`n1,alpha`n")
+    $InventoryInit = Invoke-DevKit -Arguments @(
+        'init', '-Path', $InventoryProject,
+        '-ProjectId', 'inventory-project',
+        '-PrivateData', 'docs,datasets'
+    )
+    Write-Check -Condition ($InventoryInit.ExitCode -eq 0) -Message 'inventory fixture initializes'
+    $InitialManifest = Read-DevKitPrivateManifest -ProjectRoot $InventoryProject
+    Write-Check -Condition ($InitialManifest.schema -eq 3) -Message 'init creates schema 3 inventory manifest'
+    Write-Check -Condition ($null -ne $InitialManifest.inventory) -Message 'init creates an empty unified inventory'
+    $InitialTrackedManifest = Invoke-TestGit -RepositoryPath (Join-Path $InventoryProject '.devkit') -Arguments @('ls-files', '--', 'private/manifest.json')
+    Write-Check -Condition ($InitialTrackedManifest.Output.Count -eq 1) -Message 'initial DevKit commit tracks the inventory manifest'
+
+    Write-DevKitTextFile -Path (Join-Path $InventoryProject '.devkit/private/docs/guide.md') -Content ('# Private guide' + [Environment]::NewLine)
+    Set-TestConfig -Path (Join-Path $InventoryProject '.devkit/config.json') -Mutate {
+        param($Config)
+        $Config.privateData.datasets = @(
+            [pscustomobject]@{
+                source   = $InventoryDataset
+                target   = '.devkit/mounts/research'
+                access   = 'read'
+                required = $true
+            }
+        )
+    }
+    $null = Invoke-TestGit -RepositoryPath (Join-Path $InventoryProject '.devkit') -Arguments @('add', 'private/docs/guide.md', 'config.json')
+    $null = Invoke-TestGit -RepositoryPath (Join-Path $InventoryProject '.devkit') -Arguments @('-c', 'user.name=DevKit', '-c', 'user.email=devkit@example.invalid', 'commit', '-m', 'Add inventory fixture inputs')
+
+    $InventoryDocs = @('ROADMAP.md', '_PLAN.md', 'DECISIONS.md', 'IMPLEMENTATION_GUIDE.md', 'ARCHITECTURE_CHECKLIST.md', 'TASK_LIFECYCLE.md', 'TESTING.md')
+    foreach ($Name in $InventoryDocs) {
+        Write-DevKitTextFile -Path (Join-Path $InventoryProject "docs/$Name") -Content ("# $Name fixture`n")
+    }
+    Write-DevKitTextFile -Path (Join-Path $InventoryProject 'plan/notes.md') -Content ('# Development notes' + [Environment]::NewLine)
+    $InventorySetup = Invoke-DevKit -Arguments @('setup', '-Path', $InventoryProject)
+    Write-Check -Condition ($InventorySetup.ExitCode -eq 0) -Message "inventory setup succeeds: $($InventorySetup.Output)"
+    $null = Invoke-TestGit -RepositoryPath (Join-Path $InventoryProject '.devkit') -Arguments @('add', 'skills/lock.json')
+    $null = Invoke-TestGit -RepositoryPath (Join-Path $InventoryProject '.devkit') -Arguments @('-c', 'user.name=DevKit', '-c', 'user.email=devkit@example.invalid', 'commit', '-m', 'Record inventory skill lock')
+    Write-DevKitTextFile -Path (Join-Path $InventoryProject '.devkit/profile/tools/opencode/local.json') -Content ('{"local":true}' + [Environment]::NewLine)
+    Write-DevKitTextFile -Path (Join-Path $InventoryProject 'notes/research.md') -Content ('inventory collected body' + [Environment]::NewLine)
+    $InventoryCollect = Invoke-DevKit -Arguments @(
+        'private', '-Path', $InventoryProject, '-PrivateAction', 'collect',
+        '-PrivateSource', 'notes/research.md', '-Approve'
+    )
+    Write-Check -Condition ($InventoryCollect.ExitCode -eq 0) -Message "inventory collect succeeds: $($InventoryCollect.Output)"
+    $null = Add-DevKitGitExcludeEntries -RepositoryPath $InventoryProject -Entries @(
+        '/docs/ROADMAP.md',
+        '/docs/_PLAN.md',
+        '/docs/DECISIONS.md',
+        '/docs/IMPLEMENTATION_GUIDE.md',
+        '/docs/ARCHITECTURE_CHECKLIST.md',
+        '/plan/notes.md'
+    )
+    $InventoryScan = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'scan')
+    Write-Check -Condition ($InventoryScan.ExitCode -eq 0) -Message "inventory scan succeeds: $($InventoryScan.Output)"
+
+    $InventoryList = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'list')
+    Write-Check -Condition ($InventoryList.ExitCode -eq 0) -Message 'inventory list succeeds'
+    Write-Check -Condition ($InventoryList.Output -match 'docs/ROADMAP\.md') -Message 'inventory includes private development docs'
+    Write-Check -Condition ($InventoryList.Output -match 'docs/_PLAN\.md') -Message 'inventory includes docs-manager working plan'
+    Write-Check -Condition ($InventoryList.Output -match 'docs/DECISIONS\.md') -Message 'inventory includes decisions'
+    Write-Check -Condition ($InventoryList.Output -match 'docs/IMPLEMENTATION_GUIDE\.md') -Message 'inventory includes implementation guide'
+    Write-Check -Condition ($InventoryList.Output -match 'docs/ARCHITECTURE_CHECKLIST\.md') -Message 'inventory includes architecture checklist'
+    Write-Check -Condition ($InventoryList.Output -match 'plan/notes\.md') -Message 'inventory includes plan directory content'
+    Write-Check -Condition ($InventoryList.Output -match 'profile/tools/opencode/local\.json') -Message 'inventory includes local-only tool config'
+    Write-Check -Condition ($InventoryList.Output -match 'mount.*\.devkit/mounts/research|\.devkit/mounts/research') -Message 'inventory includes the dataset mount entry'
+    Write-Check -Condition ($InventoryList.Output -match 'notes/research\.md') -Message 'inventory includes collected source link'
+    Write-Check -Condition ($InventoryList.Output -match 'collected/research\.md') -Message 'inventory includes collected storage'
+    Write-Check -Condition ($InventoryList.Output -notmatch 'TASK_LIFECYCLE\.md') -Message 'technical TASK_LIFECYCLE spec is not treated as a task note'
+    Write-Check -Condition ($InventoryList.Output -notmatch 'TESTING\.md') -Message 'public testing doc is not automatically private'
+    Write-Check -Condition ($InventoryList.Output -notmatch 'rows\.csv') -Message 'external dataset contents are not enumerated'
+
+    $InventoryStatus = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'status')
+    Write-Check -Condition ($InventoryStatus.ExitCode -eq 0) -Message 'inventory status succeeds after scan'
+    Write-Check -Condition ($InventoryStatus.Output -match 'matches the live state') -Message 'inventory status confirms live state after scan'
+    $InventoryVerify = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'verify')
+    Write-Check -Condition ($InventoryVerify.ExitCode -eq 0) -Message "inventory verify succeeds: $($InventoryVerify.Output)"
+
+    $InventoryManifestPath = Join-Path $InventoryProject '.devkit/private/manifest.json'
+    $MigratedManifest = Read-DevKitPrivateManifest -ProjectRoot $InventoryProject
+    $MigratedManifest.schema = 2
+    $MigratedManifest.inventory = @()
+    Write-DevKitPrivateManifest -ProjectRoot $InventoryProject -Manifest $MigratedManifest
+    $MigrationScan = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'scan')
+    Write-Check -Condition ($MigrationScan.ExitCode -eq 0) -Message 'inventory scan migrates schema 2 to schema 3'
+    $MigratedResult = Read-DevKitPrivateManifest -ProjectRoot $InventoryProject
+    Write-Check -Condition ($MigratedResult.schema -eq 3) -Message 'migration writes schema 3'
+    Write-Check -Condition (@($MigratedResult.entries).Count -eq 1) -Message 'migration preserves collected lifecycle entries'
+    Write-Check -Condition (@($MigratedResult.inventory | Where-Object { $_.id -like '*:source' }).Count -eq 1) -Message 'migration records collected source link metadata'
+
+    Write-DevKitTextFile -Path (Join-Path $InventoryProject 'todo.md') -Content ('# Private task' + [Environment]::NewLine)
+    $null = Invoke-TestGit -RepositoryPath $InventoryProject -Arguments @('add', 'todo.md')
+    $null = Invoke-TestGit -RepositoryPath $InventoryProject -Arguments @('-c', 'user.name=DevKit', '-c', 'user.email=devkit@example.invalid', 'commit', '-m', 'Track private task publicly')
+    $ViolationScan = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'scan')
+    Write-Check -Condition ($ViolationScan.ExitCode -eq 0) -Message 'inventory scan records a product-tracking violation'
+    $ViolationStatus = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'status')
+    Write-Check -Condition ($ViolationStatus.Output -match 'product-tracking-violation') -Message 'inventory status detects product-tracked private data'
+    Write-Check -Condition ($ViolationStatus.Output -match 'todo\.md') -Message 'inventory matches lowercase development filename'
+    $ViolationVerify = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'verify')
+    Write-Check -Condition ($ViolationVerify.ExitCode -eq 2) -Message 'inventory verify fails for product-tracked private data'
+
+    [System.IO.File]::AppendAllText((Join-Path $InventoryProject 'docs/ROADMAP.md'), "more private roadmap`n")
+    $DriftStatus = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'status')
+    Write-Check -Condition ($DriftStatus.Output -match 'hash-drift') -Message 'inventory status detects content hash drift'
+    $DriftVerify = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'verify')
+    Write-Check -Condition ($DriftVerify.ExitCode -eq 2) -Message 'inventory verify fails for content drift'
 
     Write-Host ''

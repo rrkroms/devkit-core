@@ -83,6 +83,15 @@
   enabled overlay skills join the shared tree with identical-duplicate
   collapsing and conflict refusal. `/profile/tools/` is required to be ignored
   and is never staged or committed by setup.
+- Added the unified private-data inventory in `.devkit/private/manifest.json`
+  schema 3. Init creates the manifest, setup refreshes it, and `devkit inventory
+  scan|list|status|verify` inventories ordinary private inputs, local-only files,
+  generated/runtime artifacts, development documents and link targets without
+  following external datasets or reading secret values. Existing collected
+  lifecycle entries and schemas 1-2 migrate without data loss, and a new
+  on-demand `project-devkit/inventory.md` procedure teaches content-review and
+  tracking recommendations (`project-git`, `devkit-git`, `local-only`, `blocked`
+  and `unclassified`).
 
 ## 0.3.0
 

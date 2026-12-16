@@ -61,6 +61,8 @@
     $PackagedToolRegistry = Read-DevKitToolRegistry -EngineRoot $script:RuntimeRoot -Path $PackagedToolRegistryPath
     Write-Check -Condition ($PackagedToolRegistry.schema -eq 1) -Message 'packaged tool registry uses schema 1'
     Write-Check -Condition ($ZipEntries -contains 'templates/tools.json') -Message 'package carries templates/tools.json'
+    Write-Check -Condition ($ZipEntries -contains 'src/Lib/Inventory.ps1') -Message 'package carries the inventory engine'
+    Write-Check -Condition ($ZipEntries -contains 'src/Commands/Invoke-DevKitInventory.ps1') -Message 'package carries the inventory command'
     $TemplateReparsePoints = @(Get-ChildItem -LiteralPath (Join-Path $script:RuntimeRoot 'templates') -Recurse -Force |
             Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint })
     Write-Check -Condition ($TemplateReparsePoints.Count -eq 0) -Message 'extracted package templates contain no links'
@@ -76,11 +78,11 @@
     $PackagedAgentRoot = Join-Path $script:RuntimeRoot 'templates/agents/project-devkit'
     Assert-Path -Path (Join-Path $PackagedAgentRoot 'AGENT.md') -Label 'packaged project-devkit OpenCode definition'
     Assert-Path -Path (Join-Path $PackagedAgentRoot 'AGENT.openclaude.md') -Label 'packaged project-devkit OpenClaude definition'
-    foreach ($ContextName in @('git.md', 'private-data.md', 'reports.md', 'setup.md')) {
+    foreach ($ContextName in @('git.md', 'private-data.md', 'inventory.md', 'reports.md', 'setup.md')) {
         Assert-Path -Path (Join-Path $PackagedAgentRoot $ContextName) -Label "packaged agent context $ContextName"
     }
     $PackagedAgentEntries = @($ZipEntries | Where-Object { $_ -like 'templates/agents/project-devkit/*.md' })
-    Write-Check -Condition ($PackagedAgentEntries.Count -eq 6) -Message 'package carries every project-devkit definition and context file'
+    Write-Check -Condition ($PackagedAgentEntries.Count -eq 7) -Message 'package carries every project-devkit definition and context file'
     Write-Check -Condition (@($ZipEntries | Where-Object { $_ -like 'templates/agent-context/*' }).Count -eq 0) -Message 'package excludes the removed agent context root'
     Write-Check -Condition (@($ZipEntries | Where-Object { $_ -like 'templates/openclaude/agents/*' }).Count -eq 0) -Message 'package excludes the removed OpenClaude agent root'
 

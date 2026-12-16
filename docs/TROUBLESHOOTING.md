@@ -153,6 +153,27 @@ other entries under `.devkit/profile/tools/<tool-id>/`. Neutral
 `.devkit/profile/skills/` and enabled tool-overlay skills are shared. Existing
 real tool folders can be migrated with `devkit setup -Force` as described above.
 
+## Inventory reports missing, drift or unclassified files
+
+Run `devkit inventory -InventoryAction status` to inspect the current difference
+without changing files. `missing` means a recorded path disappeared;
+`new-unregistered` means a live path is not recorded; `hash-drift` means source
+content changed; `link-drift` means a link target changed;
+`wrong-tracking-class` means the repository classification changed.
+
+After reviewing and resolving the difference, run:
+
+```powershell
+devkit inventory -Path C:\dev\my-project -InventoryAction scan
+devkit inventory -Path C:\dev\my-project -InventoryAction verify
+```
+
+`unclassified` means DevKit cannot prove the intended tracking class. Do not
+publish it. Use `devkit private collect`, an explicit local exclude, a local-only
+path or an approved private commit. `product-tracking-violation` means a private
+candidate is already product-tracked; untracking and any history cleanup is a
+separate owner decision.
+
 ## Mandatory skill is not ready or has drift
 
 ```text

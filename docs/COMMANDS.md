@@ -364,6 +364,42 @@ and refuses to overwrite an existing source. The private store copy remains.
 `verify` checks every manifest entry or one `-PrivateId`. `list` prints the id,
 status, size and source for each entry.
 
+## `inventory`
+
+Builds and checks the unified private-data inventory at
+`.devkit/private/manifest.json` (schema 3). It includes ordinary private tracked
+inputs and metadata for generated, runtime, local-overlay, backup, mount, audit
+and other local-only files. The manifest and collected content remain in the
+independent private DevKit repository.
+
+```powershell
+devkit inventory -Path C:\dev\my-project -InventoryAction scan
+devkit inventory -Path C:\dev\my-project -InventoryAction list
+devkit inventory -Path C:\dev\my-project -InventoryAction status
+devkit inventory -Path C:\dev\my-project -InventoryAction verify
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-InventoryAction` | `status` | `scan`, `list`, `status` or `verify` |
+
+`scan` updates the manifest but does not commit it. `list` prints recorded
+entries. `status` reports live-versus-recorded differences without changing
+files. `verify` validates collected lifecycle entries, hashes, links and
+tracking classes and exits `2` on failure. `init` creates the manifest, `setup`
+refreshes it, and `private collect` updates both the lifecycle entries and the
+unified inventory.
+
+Inventory classes include `devkit-tracked`, `devkit-ignored`,
+`product-excluded`, `product-tracked-violation`, `external-link` and
+`unclassified`. External datasets contribute mount entries only; external links
+are never followed to enumerate or hash their contents. Secret values are never
+recorded.
+
+Development-document rules and the content-review recommendation contract are
+in `docs/INVENTORY.md`. Registration and commits remain separate approved
+operations.
+
 ## `skills`
 
 Lists, installs, removes or checks catalogued skills.
