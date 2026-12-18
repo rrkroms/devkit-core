@@ -13,8 +13,8 @@ the installed runtime is the default and a project may opt into a portable copy.
 - Generates `AGENTS.md`, `.opencode/` and `.openclaude/` links from a small
   project config.
 - Generates a default `project-devkit` agent that owns only the `.devkit`
-  repository. Its always-loaded prompt stays lean; Git, private-data, report and
-  setup procedures are generated task context and loaded on demand.
+  repository. Its always-loaded prompt stays lean; Git, private-data, inventory,
+  sync, report and setup procedures are generated task context and loaded on demand.
 - Supports plain folders, independent Git repositories, mixed workspaces and
   Git superprojects with one shared `.devkit` store per project root.
 - Links external files and folders into the workspace with live links.
@@ -23,6 +23,9 @@ the installed runtime is the default and a project may opt into a portable copy.
 - Collects private project data by moving it into `.devkit/private` and linking
   the original path back: a file link for a file, one entry-folder junction for
   a directory. Destructive prune and restore stay separate approved actions.
+- Maintains a schema 3 private-data inventory and read-only workspace sync
+  status; approved adoption records private checkpoints without creating product
+  or private working-branch commits.
 - Installs catalogued skills from Git at pinned full commit SHAs into
   `.devkit/skills` and records them in `skills/lock.json`.
 - Validates links, folder targets, Git excludes, the project DevKit repository
@@ -71,6 +74,7 @@ when `-EngineMode portable` is not requested. The parent project excludes
 - [Configuration](docs/CONFIGURATION.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Private data](docs/PRIVATE-DATA.md)
+- [Inventory](docs/INVENTORY.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ## Commands
@@ -83,6 +87,8 @@ when `-EngineMode portable` is not requested. The parent project excludes
 | `devkit doctor` | Check PowerShell, Git, link support, runtime identity and the DevKit repository |
 | `devkit git` | Run a policy-checked Git command against `.devkit` |
 | `devkit private` | Collect, verify, prune, restore or list private project data |
+| `devkit inventory` | Scan, list, check or explicitly register private and local-only inventory entries |
+| `devkit sync` | Inspect workspace state or approve a private current-state checkpoint |
 | `devkit skills` | List, add, remove or check catalogued skills |
 | `devkit update` | Update a portable engine from the system runtime |
 | `devkit report` | Write, list or send a sanitized maintainer report |
@@ -129,8 +135,8 @@ under a skill's `extensions/` directory are preserved.
 `.devkit/` is its own Git repository. It is not a submodule and is never tracked
 by a product repository. It tracks the config, profile, private data, local
 reports, `skills/lock.json` and its own `.gitignore`. It ignores the engine,
-generated files, mounts, installed skill content, state and the local
-`config.local.json` scratch file.
+generated files, mounts, sync staging, installed skill content, state and the
+local `config.local.json` scratch file.
 
 DevKit never configures a remote and never pushes. User-managed remotes are
 respected through the gateway.
@@ -206,6 +212,8 @@ table.
 - It never adds private path rules to a tracked `.gitignore`; it uses
   `.git/info/exclude`.
 - It never operates on a product repository through the DevKit Git gateway.
+- Sync reads product and child state but writes only approved private sync
+  metadata; it never moves working branches or submodule pins.
 - It refuses to replace tracked paths.
 - It backs up existing paths under the project's `.devkit/backups/` before
   `-Force` replacement.

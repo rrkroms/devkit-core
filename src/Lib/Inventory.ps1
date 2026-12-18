@@ -353,7 +353,8 @@ function Get-DevKitInventoryConfiguredItems {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        $Config
+        $Config,
+        [switch]$AllowPinDrift
     )
 
     $Items = @()
@@ -406,7 +407,7 @@ function Get-DevKitInventoryConfiguredItems {
     }
 
     foreach ($Repository in @(Get-DevKitProperty -Object $Config -Name 'repositories' -Default @())) {
-        $Info = Test-DevKitRepository -Repository $Repository -WorkspaceRoot $WorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
+        $Info = Test-DevKitRepository -Repository $Repository -WorkspaceRoot $WorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -AllowPinDrift:$AllowPinDrift
         $Profile = Get-DevKitRepositoryProfileSource -Repository $Repository -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
         if (-not (Test-Path -LiteralPath $Profile -PathType Leaf)) {
             continue
@@ -434,7 +435,8 @@ function Get-DevKitInventoryItems {
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
         $Config,
-        $Manifest
+        $Manifest,
+        [switch]$AllowPinDrift
     )
 
     $Items = @()
@@ -504,7 +506,7 @@ function Get-DevKitInventoryItems {
         }
     }
 
-    $Items += @(Get-DevKitInventoryConfiguredItems -ProjectRoot $ProjectRoot -Config $Config)
+    $Items += @(Get-DevKitInventoryConfiguredItems -ProjectRoot $ProjectRoot -Config $Config -AllowPinDrift:$AllowPinDrift)
     foreach ($Recorded in @(Get-DevKitProperty -Object $Manifest -Name 'inventory' -Default @())) {
         $RecordedPath = Join-Path $ProjectRoot $Recorded.path
         $RecordedItem = Get-Item -LiteralPath $RecordedPath -Force -ErrorAction SilentlyContinue
@@ -630,7 +632,8 @@ function Get-DevKitLiveInventory {
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
         [Parameter(Mandatory = $true)]$Manifest,
         $Config,
-        [string[]]$ExpectedTrackedPaths = @()
+        [string[]]$ExpectedTrackedPaths = @(),
+        [switch]$AllowPinDrift
     )
 
     $CollectedByDestination = @{}
@@ -648,7 +651,7 @@ function Get-DevKitLiveInventory {
     foreach ($Entry in @(Get-DevKitProperty -Object $Manifest -Name 'inventory' -Default @())) {
         $RecordedByPath[[string]$Entry.path] = $Entry
     }
-    $Items = @(Get-DevKitInventoryItems -ProjectRoot $ProjectRoot -Config $Config -Manifest $Manifest)
+    $Items = @(Get-DevKitInventoryItems -ProjectRoot $ProjectRoot -Config $Config -Manifest $Manifest -AllowPinDrift:$AllowPinDrift)
     $GitContext = Get-DevKitInventoryGitContext -ProjectRoot $ProjectRoot -Items $Items
     $Entries = @()
     foreach ($Item in $Items) {
@@ -835,7 +838,8 @@ function New-DevKitInventoryScan {
 function Get-DevKitInventoryComparison {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)][string]$ProjectRoot
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [switch]$AllowPinDrift
     )
 
     $Manifest = Read-DevKitPrivateManifest -ProjectRoot $ProjectRoot -AllowMissing
@@ -845,7 +849,7 @@ function Get-DevKitInventoryComparison {
         $Recorded[[string]$Entry.path] = $Entry
     }
     $Live = @{}
-    foreach ($Entry in @(Get-DevKitLiveInventory -ProjectRoot $ProjectRoot -Manifest $Manifest -Config $Config)) {
+    foreach ($Entry in @(Get-DevKitLiveInventory -ProjectRoot $ProjectRoot -Manifest $Manifest -Config $Config -AllowPinDrift:$AllowPinDrift)) {
         $Live[$Entry.path] = $Entry
     }
 

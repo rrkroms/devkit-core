@@ -28,8 +28,8 @@ filesystem:
 A runtime wins over a core checkout when both markers are present. A tree with
 neither marker is rejected. The target project is not a role: commands resolve
 it from `-Path`, which defaults to the current directory. A core checkout cannot
-run `init`, `setup`, `validate`, `doctor`, `git`, `private`, `skills`, `update`
-or `version`.
+run `init`, `setup`, `validate`, `doctor`, `git`, `private`, `inventory`, `sync`,
+`skills`, `update` or `version`.
 
 ## Repository layout
 
@@ -200,6 +200,35 @@ Validation does not repair anything. It tells the user to run `setup` or
 `setup -Force`. Uncommitted DevKit changes are reported as a warning. A
 validation failure exits with `2`.
 
+### `sync`
+
+1. Resolve the product workspace, configured child repositories and independent
+   `.devkit` repository without treating `.devkit` as a submodule.
+2. Read each branch and HEAD, staged and unstaged tracked diffs, real Git-dir
+   operation markers and root gitlink pins. Submodule discovery can report pin
+   drift without relaxing setup or validation rules.
+3. Read `refs/devkit-sync/state:checkpoint.json` and the recorded inventory
+   digest. Compare the current inventory read-only and report any live
+   differences without refreshing the manifest.
+4. Report `paired`, `unpaired`, `external-change`, `dirty`,
+   `operation-in-progress`, `ambiguous` or `pin-drift` and recovery hints.
+   Status stops here without file, index or ref writes.
+5. For adoption, refuse unsafe states and require `-Approve` for every
+   non-paired checkpoint. Already paired state is a no-op.
+6. Serialize a schema 1 checkpoint containing the operation, timestamp, parent,
+   current repository state and inventory digest. Hash a unique ignored staging
+   file into a blob and place it as `checkpoint.json` in an alternate-index
+   tree; never overwrite a working-branch checkpoint path.
+7. Create a metadata commit whose parent is the previous checkpoint and update
+   `refs/devkit-sync/state` with an expected-old-value compare-and-swap. Clean
+   temporary files and verify the resulting checkpoint against the captured
+   workspace state.
+
+Sync reads product and child Git state but never writes their refs, indexes or
+worktrees. Its only history write is the approved private metadata ref. It does
+not create product or private working-branch commits, move pins, rewrite history
+or perform reset, merge, cherry-pick, rebase or remote operations.
+
 ## Generated layer
 
 ```text
@@ -235,6 +264,7 @@ validation failure exits with `2`.
 │       └── skills -> ../../skills
 ├── engine/                 # ignored portable engine
 ├── mounts/                 # ignored dataset mount points
+├── sync/                   # ignored temporary checkpoint staging
 ├── reports/                # *.md tracked; git.log ignored
 ├── state.json              # ignored
 └── config.local.json       # ignored
@@ -270,9 +300,9 @@ links use normalized absolute targets, so moving a project requires rerunning
 Always-loaded context is the generated `AGENTS.md` and the selected agent
 definition. Longer task procedures live one file per task area under
 `.devkit/generated/agents/<agent>/`. `project-devkit` routes to `git.md`,
-`private-data.md`, `reports.md` and `setup.md` and reads only the file for the
-current task. `setup` clears and rewrites this tree, and `validate` rejects a
-missing or stale file.
+`private-data.md`, `inventory.md`, `sync.md`, `reports.md` and `setup.md` and
+reads only the file for the current task. `setup` clears and rewrites this tree,
+and `validate` rejects a missing or stale file.
 
 ## Project DevKit Git gateway
 
@@ -312,11 +342,12 @@ Engine templates provide two primary roles:
 
 Both DevKit agents are configured as primary agents. `project-devkit` applies
 the configured `git.mode` to `devkit update` and `devkit skills`; `-Approve`
-stays scoped to `private`, `report send remote` and the Git gateway.
+stays scoped to `private`, non-paired `sync adopt`, `report send remote` and the
+Git gateway.
 
 `project-devkit` keeps only identity, permissions, boundaries and the task
-router in its always-loaded prompt. Git, private-data, report and setup
-procedures are generated task context and are loaded on demand. The `Static`
+router in its always-loaded prompt. Git, private-data, inventory, sync, report
+and setup procedures are generated task context and are loaded on demand. The `Static`
 suite enforces the prompt size budget and router completeness.
 
 Skills come from Git sources pinned to full 40-character commit SHAs. Installed
@@ -401,6 +432,7 @@ The `.devkit` repository has its own tracked `.gitignore`:
 /engine/
 /generated/
 /mounts/
+/sync/
 /state.json
 /config.local.json
 /backups/
@@ -439,6 +471,9 @@ without running `setup`.
 - The engine refuses to replace tracked or non-link paths without `-Force`.
 - The engine refuses to remove non-link paths with the link remover.
 - The engine does not move submodule pins.
+- `devkit sync` reads product and child state but writes only the approved
+  private `refs/devkit-sync/state` metadata history; it never moves product,
+  child or private working branches.
 - The engine never operates on a product repository through the DevKit Git
   gateway; its only Git scope is `<project>/.devkit`.
 - The engine does not push, pull, fetch, rewrite history or change credentials
@@ -462,10 +497,11 @@ without running `setup`.
 
 `validate` always uses `2` for a validation failure. Commands that require
 Git exit `5` when Git is not installed (missing runtime dependency). A command
-that needs approval exits `3`; private `prune` and `restore`, `report send` and
-the Git gateway use this code. A safety or policy refusal exits `4`; this
-includes private-data source and destination rules, tracked-path guards,
-`-Force` replacement guards and mandatory-skill removal. Usage, config and
+that needs approval exits `3`; private `prune` and `restore`, non-paired
+`sync adopt`, `report send` and the Git gateway use this code. A safety or
+policy refusal exits `4`; this includes private-data source and destination
+rules, tracked-path guards, `-Force` replacement guards, mandatory-skill removal
+and unsafe sync adoption states. Usage, config and
 environment errors remain `1`. The Git gateway passes through the Git exit
 code for any other result.
 

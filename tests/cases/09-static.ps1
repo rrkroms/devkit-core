@@ -75,10 +75,10 @@
     $ContextTemplatePaths = @(Get-ChildItem -LiteralPath $ContextTemplateRoot -File -Filter '*.md' |
             Where-Object { $_.Name -notin @('AGENT.md', 'AGENT.openclaude.md') } |
             Sort-Object Name | ForEach-Object { $_.FullName })
-    foreach ($ContextName in @('git.md', 'private-data.md', 'inventory.md', 'reports.md', 'setup.md')) {
+    foreach ($ContextName in @('git.md', 'private-data.md', 'inventory.md', 'sync.md', 'reports.md', 'setup.md')) {
         Assert-Path -Path (Join-Path $ContextTemplateRoot $ContextName) -Label "agent context template $ContextName"
     }
-    Write-Check -Condition ($ContextTemplatePaths.Count -eq 5) -Message 'project-devkit has one context template per task area'
+    Write-Check -Condition ($ContextTemplatePaths.Count -eq 6) -Message 'project-devkit has one context template per task area'
     $PromptText = (@($AgentTemplatePaths | ForEach-Object { [System.IO.File]::ReadAllText($_) }) -join "`n")
     $ContextText = (@($ContextTemplatePaths | ForEach-Object { [System.IO.File]::ReadAllText($_) }) -join "`n")
     $AgentText = $PromptText + "`n" + $ContextText
@@ -96,7 +96,7 @@
         $Prompt = [System.IO.File]::ReadAllText($AgentTemplatePath)
         $PromptLabel = (Split-Path -Leaf (Split-Path -Parent $AgentTemplatePath)) + '/' + [System.IO.Path]::GetFileName($AgentTemplatePath)
         Write-Check -Condition ($Prompt.Length -le 6000) -Message "$PromptLabel stays within the 6000-character budget ($($Prompt.Length))"
-        foreach ($ContextName in @('git.md', 'private-data.md', 'inventory.md', 'reports.md', 'setup.md')) {
+        foreach ($ContextName in @('git.md', 'private-data.md', 'inventory.md', 'sync.md', 'reports.md', 'setup.md')) {
             $Route = ".devkit/generated/agents/project-devkit/$ContextName"
             Write-Check -Condition ($Prompt.Contains($Route)) -Message "$PromptLabel routes to $ContextName"
         }
@@ -125,6 +125,9 @@
     Write-Check -Condition ($AgentText.Contains('unclassified')) -Message 'agent templates leave uncertain classifications unresolved'
     Write-Check -Condition ($AgentText.Contains('devkit inventory -InventoryAction register')) -Message 'agent templates use the literal inventory register action'
     Write-Check -Condition ($AgentText.Contains('external-link')) -Message 'agent templates preserve external-link classification'
+    Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction status')) -Message 'agent templates use the literal sync status action'
+    Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction adopt -Approve')) -Message 'agent templates require sync adoption approval'
+    Write-Check -Condition ($AgentText.Contains('pin-drift')) -Message 'agent templates detect submodule pin drift'
     Write-Check -Condition (-not ($AgentText -match '`devkit skills (list|add|remove|status)`')) -Message 'agent templates do not use skills shorthand'
     Write-Check -Condition (-not ($AgentText -match '`private (prune|restore|verify)`')) -Message 'agent templates do not use private shorthand'
     Write-Check -Condition (-not ($AgentText -match '`report send`')) -Message 'agent templates do not use report send shorthand'

@@ -26,8 +26,8 @@ Run the suite that matches the change while iterating:
 ```
 
 `Static` checks CLI help, agent templates, documentation and examples. The
-integration suites are `Package`, `Core`, `Schema`, `Git`, `Private`, `Reports`,
-`Folders` and `Workspace`; `Workspace` includes `Core`. Run everything before a
+integration suites are `Package`, `Core`, `Schema`, `Git`, `Private`, `Sync`,
+`Reports`, `Folders` and `Workspace`; `Workspace` includes `Core`. Run everything before a
 commit or release:
 
 ```powershell
@@ -35,9 +35,10 @@ commit or release:
 ```
 
 The suite covers plain folders, Git repositories, multi-repository workspaces,
-superprojects, private data, force replacement, backups, invalid input, the
-project DevKit repository, the scoped Git gateway, policy denials, sanitized
-reports, skill installation, portable update and the package build. It creates
+superprojects, private data, workspace sync status and adoption, submodule pin
+drift, force replacement, backups, invalid input, the project DevKit repository,
+the scoped Git gateway, policy denials, sanitized reports, skill installation,
+portable update and the package build. It creates
 its fixtures under the system temporary directory and removes them afterwards.
 Use `-KeepTestWorkspace` to inspect the fixtures. See `tests/README.md` for the
 suite table.

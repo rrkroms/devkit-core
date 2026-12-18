@@ -79,6 +79,7 @@ function Get-DevKitProjectGitRequiredIgnores {
         '/generated/',
         '/mounts/',
         '/state.json',
+        '/sync/',
         '/config.local.json',
         '/backups/',
         '/reports/git.log',
@@ -183,7 +184,9 @@ function Invoke-DevKitScopedGit {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$RepositoryPath,
-        [Parameter(Mandatory = $true)][string[]]$Arguments
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [AllowEmptyString()][string]$IndexFile = '',
+        [switch]$UseConfiguredAutoCrLf
     )
 
     $Git = Get-Command git -ErrorAction SilentlyContinue
@@ -256,10 +259,12 @@ function Invoke-DevKitScopedGit {
         '-c', 'color.ui=false',
         '-c', 'commit.gpgsign=false',
         '-c', 'tag.gpgsign=false',
-        '-c', 'core.autocrlf=false',
         '-c', 'core.safecrlf=false',
         '-c', 'advice.detachedHead=false'
     )
+    if (-not $UseConfiguredAutoCrLf) {
+        $SafetyConfig += @('-c', 'core.autocrlf=false')
+    }
 
     try {
         foreach ($Name in $EnvironmentNames) {
@@ -269,6 +274,9 @@ function Invoke-DevKitScopedGit {
         [System.Environment]::SetEnvironmentVariable('GIT_EDITOR', 'echo')
         [System.Environment]::SetEnvironmentVariable('GIT_SEQUENCE_EDITOR', 'echo')
         [System.Environment]::SetEnvironmentVariable('GIT_PAGER', '')
+        if (-not [string]::IsNullOrWhiteSpace($IndexFile)) {
+            [System.Environment]::SetEnvironmentVariable('GIT_INDEX_FILE', $IndexFile)
+        }
 
         $Previous = $ErrorActionPreference
         try {
@@ -480,7 +488,7 @@ function Assert-DevKitProjectGitRepository {
     }
     foreach ($Item in $Tracked.Output) {
         $Relative = ([string]$Item).Trim() -replace '\\', '/'
-        if ($Relative -match '^(engine|generated|mounts|backups)(/|$)' -or
+        if ($Relative -match '^(engine|generated|mounts|backups|sync)(/|$)' -or
             $Relative -match '^profile/tools(/|$)' -or
             $Relative -in @('state.json', 'config.local.json', 'reports/git.log') -or
             $Relative -match '^reports/.*\.tmp$') {

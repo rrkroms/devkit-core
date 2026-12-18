@@ -92,6 +92,8 @@ Generated output:
 │       ├── AGENT.openclaude.md
 │       ├── git.md
 │       ├── private-data.md
+│       ├── inventory.md
+│       ├── sync.md
 │       ├── reports.md
 │       └── setup.md
 ├── skills/
@@ -410,6 +412,78 @@ Development-document rules and the content-review recommendation contract are
 in `docs/INVENTORY.md`. Registration and commits remain separate approved
 operations.
 
+## `sync`
+
+Inspects the current product, configured child and private DevKit repositories,
+or adopts their current compatible state into a private checkpoint. This phase
+does not commit product or private working branches, reset repositories, align
+submodule pins, merge, cherry-pick, rebase or contact remotes.
+
+```powershell
+devkit sync -Path C:\dev\my-project -SyncAction status
+devkit sync -Path C:\dev\my-project -SyncAction adopt -Approve
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-SyncAction` | `status` | `status` or `adopt` |
+| `-Approve` | off | Append one current-state checkpoint after review |
+
+### Read-only status
+
+`status` reports:
+
+- The latest checkpoint commit, or `none`.
+- Each repository ID, kind, branch, HEAD and project-relative path.
+- Separate staged and unstaged tracked state, in-progress operation state and
+  the root gitlink pin for each configured submodule.
+- The recorded schema 3 inventory digest and read-only live inventory
+  differences, including missing, new-unregistered, drift, wrong-class,
+  product-violation and unclassified entries.
+- One workspace state and a recovery hint. States are `paired`, `unpaired`,
+  `external-change`, `dirty`, `operation-in-progress`, `ambiguous` and
+  `pin-drift`.
+
+Status does not refresh the inventory, write files or change Git refs. Product
+and child checks use their configured line-ending behavior. Root checks ignore
+submodule worktree dirt because each configured child is inspected directly;
+gitlink HEAD differences remain visible. Duplicate repository IDs are config
+errors, and a Git repository with an unresolved or unborn HEAD produces an
+actionable error instead of a checkpoint.
+
+Live inventory differences remain visible even when the recorded HEADs and
+manifest digest are `paired`. Review them with `devkit inventory -InventoryAction
+status`; scanning and committing a revised manifest are separate operations.
+
+### Approved current-state adoption
+
+For a non-paired state, `adopt` requires `-Approve`. It refuses staged or
+unstaged tracked changes, merge/rebase/cherry-pick/revert operations, ambiguous
+repository identities and submodule pin drift. An already paired adoption is a
+no-op and writes nothing.
+
+An approved adoption appends a schema 1 `checkpoint.json` commit to
+`refs/devkit-sync/state` in the independent `.devkit` repository. The checkpoint
+records the `adopt` operation, UTC timestamp, parent checkpoint, product and
+child branches and HEADs, submodule pins, private DevKit branch and HEAD, and
+inventory manifest path and SHA-256. The commit parent and checkpoint `parent`
+both identify the previous metadata checkpoint.
+
+Metadata is built with a unique temporary file and alternate index under the
+ignored `.devkit/sync/` directory. It is stored as `checkpoint.json` in the
+metadata tree, not in a working branch. A compare-and-swap ref update refuses to
+replace a concurrent checkpoint, temporary files are cleaned up, and an existing
+user-owned `.devkit/checkpoint.json` is left untouched.
+
+Adoption anchors only current state. It does not manufacture mappings for older
+history, create empty counterpart commits, move branches, rewrite history,
+change agent definitions or move submodule pins. A direct Git commit, reset or
+branch change is reported as `external-change`; review it and adopt only if it
+is intentional. DevKit never silently reverses that operation.
+
+Missing approval exits `3`. Dirty trees, in-progress operations, ambiguous
+states and pin drift exit `4`. Config and unresolved-HEAD errors exit `1`.
+
 ## `skills`
 
 Lists, installs, removes or checks catalogued skills.
@@ -541,9 +615,10 @@ command.
 
 `validate` always uses `2` for a validation failure. Commands that require
 Git exit `5` when Git is not installed (missing runtime dependency). A missing
-approval exits `3` (`report send` and private `prune`/`restore`), and a safety
-or policy refusal exits `4` (private-data rules, tracked-path and `-Force`
-guards, mandatory-skill removal). Usage, config and environment errors remain
+approval exits `3` (`report send`, private `prune`/`restore` and non-paired
+`sync adopt`), and a safety or policy refusal exits `4` (private-data rules,
+tracked-path and `-Force` guards, mandatory-skill removal and unsafe sync
+adoption states). Usage, config and environment errors remain
 `1`. The Git gateway passes through the Git exit code for any other result.
 
 ## Typical workflow

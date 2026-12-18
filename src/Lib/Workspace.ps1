@@ -89,7 +89,8 @@ function Test-DevKitRepository {
         [Parameter(Mandatory = $true)]$Repository,
         [Parameter(Mandatory = $true)][string]$WorkspaceRoot,
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][string]$EngineRoot
+        [Parameter(Mandatory = $true)][string]$EngineRoot,
+        [switch]$AllowPinDrift
     )
 
     $RepositoryId = [string](Get-DevKitProperty -Object $Repository -Name 'id' -Default '')
@@ -151,7 +152,7 @@ function Test-DevKitRepository {
         if ([string]::IsNullOrWhiteSpace($StatusLine)) {
             throw "Repository '$RepositoryId' is not registered as a submodule in '$WorkspaceRoot'."
         }
-        if ($StatusLine[0] -in @('-', '+', 'U')) {
+        if ($StatusLine[0] -in @('-', 'U') -or ($StatusLine[0] -eq '+' -and -not $AllowPinDrift)) {
             throw "Submodule '$RepositoryId' is not initialized at its pinned commit: $StatusLine"
         }
     }

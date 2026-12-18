@@ -1,0 +1,418 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Get-DevKitSyncRepositoryStatus {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Id,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][ValidateSet('root', 'repository', 'devkit')][string]$Role,
+        [string]$Kind = 'git',
+        [string]$WorkspaceRoot = ''
+    )
+
+    if (-not (Test-DevKitGitRepository -Path $Path)) {
+        $global:LASTEXITCODE = 0
+        return [pscustomobject]@{
+            id         = $Id
+            path       = $Path
+            role       = $Role
+            kind       = 'directory'
+            branch     = ''
+            head       = ''
+            staged     = $false
+            unstaged   = $false
+            dirty      = $false
+            inProgress = $false
+            pin        = ''
+        }
+    }
+
+    $BranchResult = Invoke-DevKitScopedGit -RepositoryPath $Path -Arguments @('symbolic-ref', '--quiet', '--short', 'HEAD')
+    $Branch = if ($BranchResult.ExitCode -eq 0) { ([string]$BranchResult.Output | Select-Object -Last 1).Trim() } else { '' }
+    $HeadResult = Invoke-DevKitScopedGit -RepositoryPath $Path -Arguments @('rev-parse', 'HEAD')
+    if ($HeadResult.ExitCode -ne 0) {
+        throw "Could not resolve HEAD for repository '$Id' at '$Path'. Create an initial commit or repair the repository before using sync."
+    }
+    $Head = ([string]$HeadResult.Output | Select-Object -Last 1).Trim()
+    $WorktreeDiff = Invoke-DevKitScopedGit -RepositoryPath $Path -UseConfiguredAutoCrLf -Arguments @('diff', '--name-only', '--ignore-submodules=dirty')
+    if ($WorktreeDiff.ExitCode -ne 0) {
+        throw "Could not inspect worktree changes for '$Path'. $($WorktreeDiff.Output -join ' ')"
+    }
+    $StagedDiff = Invoke-DevKitScopedGit -RepositoryPath $Path -UseConfiguredAutoCrLf -Arguments @('diff', '--cached', '--name-only', '--ignore-submodules=dirty')
+    if ($StagedDiff.ExitCode -ne 0) {
+        throw "Could not inspect staged changes for '$Path'. $($StagedDiff.Output -join ' ')"
+    }
+    $Unstaged = -not [string]::IsNullOrWhiteSpace(($WorktreeDiff.Output -join ''))
+    $Staged = -not [string]::IsNullOrWhiteSpace(($StagedDiff.Output -join ''))
+    $Dirty = $Unstaged -or $Staged
+
+    $GitDirResult = Invoke-DevKitScopedGit -RepositoryPath $Path -Arguments @('rev-parse', '--git-dir')
+    if ($GitDirResult.ExitCode -ne 0) {
+        throw "Could not resolve the Git directory for '$Path'. $($GitDirResult.Output -join ' ')"
+    }
+    $GitDir = ([string]$GitDirResult.Output | Select-Object -Last 1).Trim()
+    if (-not [System.IO.Path]::IsPathRooted($GitDir)) {
+        $GitDir = Join-Path $Path $GitDir
+    }
+    $InProgress = $false
+    foreach ($Name in @('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')) {
+        if (Test-Path -LiteralPath (Join-Path $GitDir $Name)) {
+            $InProgress = $true
+            break
+        }
+    }
+
+    $Pin = ''
+    if ($Role -eq 'repository' -and $Kind -eq 'submodule') {
+        if ([string]::IsNullOrWhiteSpace($WorkspaceRoot)) {
+            $WorkspaceRoot = Get-DevKitNormalizedPath -Path (Split-Path -Parent $Path)
+        }
+        $Relative = (Get-DevKitRelativePath -RootPath $WorkspaceRoot -Path $Path) -replace '\\', '/'
+        $TreeResult = Invoke-DevKitScopedGit -RepositoryPath $WorkspaceRoot -Arguments @('ls-tree', 'HEAD', '--', $Relative)
+        if ($TreeResult.ExitCode -eq 0 -and $TreeResult.Output.Count -gt 0) {
+            $Line = ([string]$TreeResult.Output[0]).Trim()
+            if ($Line -match '^160000\s+commit\s+([0-9a-f]{40})\t') {
+                $Pin = $Matches[1]
+            }
+        }
+    }
+
+    $global:LASTEXITCODE = 0
+    return [pscustomobject]@{
+        id         = $Id
+        path       = $Path
+        role       = $Role
+        kind       = $Kind
+        branch     = $Branch
+        head       = $Head
+        staged     = $Staged
+        unstaged   = $Unstaged
+        dirty      = $Dirty
+        inProgress = $InProgress
+        pin        = $Pin
+    }
+}
+
+function Get-DevKitSyncWorkspace {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot
+    )
+
+    $ConfigPath = Join-Path $ProjectRoot '.devkit/config.json'
+    $Config = Read-DevKitConfig -Path $ConfigPath
+    $EngineRoot = Get-DevKitEngineRoot -ProjectRoot $ProjectRoot -Config $Config
+    $WorkspaceRoot = Get-DevKitWorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+
+    $Product = Get-DevKitSyncRepositoryStatus -Id 'product' -Path $WorkspaceRoot -Role 'root'
+    $Repositories = @()
+    foreach ($Repository in @(Get-DevKitProperty -Object $Config -Name 'repositories' -Default @())) {
+        $Info = Test-DevKitRepository -Repository $Repository -WorkspaceRoot $WorkspaceRoot -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -AllowPinDrift
+        $Kind = [string](Get-DevKitProperty -Object $Repository -Name 'kind' -Default 'directory')
+        $Repositories += Get-DevKitSyncRepositoryStatus -Id $Info.Id -Path $Info.Path -Role 'repository' -Kind $Kind -WorkspaceRoot $WorkspaceRoot
+    }
+    $DevKit = Get-DevKitSyncRepositoryStatus -Id 'devkit' -Path (Join-Path $ProjectRoot '.devkit') -Role 'devkit'
+    $ManifestPath = Get-DevKitPrivateManifestPath -ProjectRoot $ProjectRoot
+    $InventoryHash = ''
+    if (Test-Path -LiteralPath $ManifestPath -PathType Leaf) {
+        $InventoryHash = Get-DevKitFileHash -Path $ManifestPath
+    }
+    $InventoryResults = @(Get-DevKitInventoryComparison -ProjectRoot $ProjectRoot -AllowPinDrift)
+
+    return [pscustomobject]@{
+        Product          = $Product
+        Repositories     = $Repositories
+        DevKit           = $DevKit
+        InventoryHash    = $InventoryHash
+        InventoryResults = $InventoryResults
+        WorkspaceRoot    = $WorkspaceRoot
+        ProjectRoot      = $ProjectRoot
+    }
+}
+
+function Get-DevKitSyncCheckpoint {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot
+    )
+
+    $RepositoryPath = Join-Path $ProjectRoot '.devkit'
+    $RefResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('rev-parse', '--verify', 'refs/devkit-sync/state')
+    if ($RefResult.ExitCode -ne 0) {
+        $global:LASTEXITCODE = 0
+        return $null
+    }
+    $Commit = ([string]$RefResult.Output | Select-Object -Last 1).Trim()
+    if ($Commit -notmatch '^[0-9a-f]{40}$') {
+        throw 'Sync metadata ref does not resolve to a valid commit id.'
+    }
+    $Result = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('show', ($Commit + ':checkpoint.json'))
+    if ($Result.ExitCode -ne 0) {
+        throw "Sync checkpoint metadata could not be read from commit '$Commit'. $($Result.Output -join ' ')"
+    }
+    $Text = ($Result.Output -join [Environment]::NewLine)
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        throw "Sync checkpoint metadata is empty in commit '$Commit'."
+    }
+    try {
+        $Checkpoint = $Text | ConvertFrom-Json -ErrorAction Stop
+        $Checkpoint | Add-Member -NotePropertyName 'commit' -NotePropertyValue $Commit -Force
+        $global:LASTEXITCODE = 0
+        return $Checkpoint
+    }
+    catch {
+        throw "Sync checkpoint metadata is not valid JSON: $($_.Exception.Message)"
+    }
+}
+
+function Get-DevKitSyncState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Workspace,
+        $Checkpoint
+    )
+
+    $Statuses = @($Workspace.Product) + @($Workspace.Repositories) + @($Workspace.DevKit)
+    if (@($Statuses | Where-Object { $_.inProgress }).Count -gt 0) {
+        return 'operation-in-progress'
+    }
+    $Ids = @($Statuses | ForEach-Object { $_.id })
+    if (@($Ids | Sort-Object -Unique).Count -ne $Ids.Count) {
+        return 'ambiguous'
+    }
+    if (@($Statuses | Where-Object { -not [string]::IsNullOrWhiteSpace($_.pin) -and $_.head -ne $_.pin }).Count -gt 0) {
+        return 'pin-drift'
+    }
+    if (@($Statuses | Where-Object { $_.dirty }).Count -gt 0) {
+        return 'dirty'
+    }
+    if ($null -eq $Checkpoint) {
+        return 'unpaired'
+    }
+
+    if ([string]$Checkpoint.product.branch -ne [string]$Workspace.Product.branch -or
+        [string]$Checkpoint.product.head -ne [string]$Workspace.Product.head -or
+        [string]$Checkpoint.devkit.branch -ne [string]$Workspace.DevKit.branch -or
+        [string]$Checkpoint.devkit.head -ne [string]$Workspace.DevKit.head -or
+        [string]$Checkpoint.inventory.sha256 -ne [string]$Workspace.InventoryHash) {
+        return 'external-change'
+    }
+    foreach ($Repository in @($Checkpoint.repositories)) {
+        $Current = @($Workspace.Repositories | Where-Object { $_.id -eq $Repository.id }) | Select-Object -First 1
+        if ($null -eq $Current -or [string]$Repository.branch -ne [string]$Current.branch -or [string]$Repository.head -ne [string]$Current.head) {
+            return 'external-change'
+        }
+    }
+    if (@($Checkpoint.repositories).Count -ne @($Workspace.Repositories).Count) {
+        return 'external-change'
+    }
+    return 'paired'
+}
+
+function New-DevKitSyncMetadataCommit {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Workspace
+    )
+
+    $ProjectRoot = $Workspace.ProjectRoot
+    $RepositoryPath = Join-Path $ProjectRoot '.devkit'
+    $PreviousRef = ''
+    $RefResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('rev-parse', '--verify', 'refs/devkit-sync/state')
+    if ($RefResult.ExitCode -eq 0) {
+        $PreviousRef = ([string]$RefResult.Output | Select-Object -Last 1).Trim()
+    }
+    $Checkpoint = [pscustomobject][ordered]@{
+        schema       = 1
+        operation    = 'adopt'
+        adoptedAt    = (Get-Date).ToUniversalTime().ToString('o')
+        parent       = $PreviousRef
+        product      = [pscustomobject]@{
+            branch = [string]$Workspace.Product.branch
+            head   = [string]$Workspace.Product.head
+        }
+        repositories = @($Workspace.Repositories | ForEach-Object {
+            [pscustomobject]@{
+                id     = [string]$_.id
+                branch = [string]$_.branch
+                head   = [string]$_.head
+                pin    = [string]$_.pin
+            }
+        })
+        devkit      = [pscustomobject]@{
+            branch = [string]$Workspace.DevKit.branch
+            head   = [string]$Workspace.DevKit.head
+        }
+        inventory   = [pscustomobject]@{
+            path   = '.devkit/private/manifest.json'
+            sha256 = [string]$Workspace.InventoryHash
+        }
+    }
+
+    $StageRoot = Join-Path $RepositoryPath 'sync'
+    $StageToken = [guid]::NewGuid().ToString('N')
+    $StageName = "checkpoint-$StageToken.json"
+    $StageRelative = "sync/$StageName"
+    $CheckpointPath = Join-Path $StageRoot $StageName
+    $IndexFile = Join-Path $StageRoot "index-$StageToken"
+    $Commit = ''
+    $RefUpdated = $false
+
+    try {
+        $StageItem = Get-Item -LiteralPath $StageRoot -Force -ErrorAction SilentlyContinue
+        if ($null -ne $StageItem -and ((Test-DevKitIsLink -Item $StageItem) -or -not $StageItem.PSIsContainer)) {
+            throw "Sync staging path must be a real directory, not a link or file: '$StageRoot'"
+        }
+        New-Item -ItemType Directory -Path $StageRoot -Force | Out-Null
+        $Json = $Checkpoint | ConvertTo-Json -Depth 20
+        Write-DevKitTextFile -Path $CheckpointPath -Content ($Json + [Environment]::NewLine)
+        if (-not (Test-Path -LiteralPath $CheckpointPath -PathType Leaf)) {
+            throw "Sync checkpoint file was not created: '$CheckpointPath'"
+        }
+        $HashResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('hash-object', '-w', '--', $StageRelative)
+        if ($HashResult.ExitCode -ne 0) {
+            throw "Could not write sync metadata blob. $($HashResult.Output -join ' ')"
+        }
+        $Blob = ([string]$HashResult.Output | Select-Object -Last 1).Trim()
+        if ($Blob -notmatch '^[0-9a-f]{40}$') {
+            throw 'Git did not return a valid sync metadata blob id.'
+        }
+        $ReadResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -IndexFile $IndexFile -Arguments @('read-tree', '--empty')
+        if ($ReadResult.ExitCode -ne 0) {
+            throw "Could not initialize sync metadata index. $($ReadResult.Output -join ' ')"
+        }
+        $CacheInfo = "100644,$Blob,checkpoint.json"
+        $AddResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -IndexFile $IndexFile -Arguments @('update-index', '--add', '--cacheinfo', $CacheInfo)
+        if ($AddResult.ExitCode -ne 0) {
+            throw "Could not stage sync metadata checkpoint. $($AddResult.Output -join ' ')"
+        }
+        $TreeResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -IndexFile $IndexFile -Arguments @('write-tree')
+        if ($TreeResult.ExitCode -ne 0) {
+            throw "Could not write sync metadata tree. $($TreeResult.Output -join ' ')"
+        }
+        $Tree = ([string]$TreeResult.Output | Select-Object -Last 1).Trim()
+        $Message = 'DevKit sync adopt ' + $(if ([string]::IsNullOrWhiteSpace($Workspace.Product.head)) { 'unborn' } else { $Workspace.Product.head.Substring(0, [Math]::Min(12, $Workspace.Product.head.Length)) })
+        $CommitArgs = @('commit-tree', $Tree)
+        if (-not [string]::IsNullOrWhiteSpace($PreviousRef)) {
+            $CommitArgs += @('-p', $PreviousRef)
+        }
+        $CommitArgs += @('-m', $Message)
+        $CommitResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments $CommitArgs
+        if ($CommitResult.ExitCode -ne 0) {
+            throw "Could not create sync metadata commit. $($CommitResult.Output -join ' ')"
+        }
+        $Commit = ([string]$CommitResult.Output | Select-Object -Last 1).Trim()
+        $ExpectedRef = if ([string]::IsNullOrWhiteSpace($PreviousRef)) { '0000000000000000000000000000000000000000' } else { $PreviousRef }
+        $UpdateResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('update-ref', 'refs/devkit-sync/state', $Commit, $ExpectedRef)
+        if ($UpdateResult.ExitCode -ne 0) {
+            throw "Could not update sync metadata ref without replacing a concurrent checkpoint. $($UpdateResult.Output -join ' ')"
+        }
+        $RefUpdated = $true
+        $Actual = Get-DevKitSyncCheckpoint -ProjectRoot $ProjectRoot
+        if ($null -eq $Actual) {
+            throw 'Sync metadata checkpoint could not be read after update.'
+        }
+        $global:LASTEXITCODE = 0
+        return $Actual
+    }
+    catch {
+        if ($RefUpdated -and -not [string]::IsNullOrWhiteSpace($Commit)) {
+            if (-not [string]::IsNullOrWhiteSpace($PreviousRef)) {
+                $null = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('update-ref', 'refs/devkit-sync/state', $PreviousRef, $Commit)
+            }
+            else {
+                $null = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('update-ref', '-d', 'refs/devkit-sync/state', $Commit)
+            }
+        }
+        throw
+    }
+    finally {
+        if (Test-Path -LiteralPath $CheckpointPath) {
+            Remove-DevKitPath -Path $CheckpointPath
+        }
+        if (Test-Path -LiteralPath $IndexFile) {
+            Remove-DevKitPath -Path $IndexFile
+        }
+        if (Test-Path -LiteralPath ($IndexFile + '.lock')) {
+            Remove-DevKitPath -Path ($IndexFile + '.lock')
+        }
+    }
+}
+
+function Invoke-DevKitSync {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt')][string]$SyncAction,
+        [switch]$Approve
+    )
+
+    $Workspace = Get-DevKitSyncWorkspace -ProjectRoot $ProjectRoot
+    $Checkpoint = Get-DevKitSyncCheckpoint -ProjectRoot $ProjectRoot
+    $State = Get-DevKitSyncState -Workspace $Workspace -Checkpoint $Checkpoint
+
+    $CheckpointId = if ($null -eq $Checkpoint) { 'none' } else { [string]$Checkpoint.commit }
+    Write-Host "  Checkpoint: $CheckpointId"
+    foreach ($Repository in @($Workspace.Product) + @($Workspace.Repositories) + @($Workspace.DevKit)) {
+        $DisplayPath = (Get-DevKitRelativePath -RootPath $Workspace.ProjectRoot -Path $Repository.path) -replace '\\', '/'
+        Write-Host ("  {0}  {1}  {2}  {3}  {4}" -f $Repository.id, $Repository.kind, $Repository.branch, $Repository.head, $DisplayPath)
+        Write-Host ("    staged={0} unstaged={1} operation-in-progress={2} pin={3}" -f $Repository.staged, $Repository.unstaged, $Repository.inProgress, $Repository.pin)
+    }
+    Write-Host "  Inventory digest: $($Workspace.InventoryHash)"
+    if (@($Workspace.InventoryResults).Count -eq 0) {
+        Write-Host '  Inventory: current'
+    }
+    else {
+        foreach ($Result in @($Workspace.InventoryResults)) {
+            Write-Host ("  Inventory {0} {1} {2}" -f $Result.State, $Result.Path, $Result.Detail)
+        }
+        Write-Host "  Inventory differences: $(@($Workspace.InventoryResults).Count). Review them with devkit inventory -InventoryAction status."
+    }
+    Write-Host "  State: $State"
+    $Hint = switch ($State) {
+        'unpaired' { 'Review the current state, then run devkit sync -SyncAction adopt -Approve to anchor it.' }
+        'external-change' { 'Review the direct Git change. Adopt it explicitly or use an owner-approved recovery workflow.' }
+        'dirty' { 'Commit or stash tracked changes, then rerun status.' }
+        'operation-in-progress' { 'Finish or abort the in-progress Git operation before adoption.' }
+        'ambiguous' { 'Reconcile duplicate repository identities before adoption.' }
+        'pin-drift' { 'Align the child HEAD and root gitlink through an explicit owner decision; DevKit will not move it.' }
+        default { '' }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Hint)) {
+        Write-Host "  Hint: $Hint"
+    }
+
+    if ($SyncAction -eq 'status') {
+        $global:LASTEXITCODE = 0
+        return
+    }
+
+    if ($State -eq 'dirty') {
+        throw (New-DevKitExitException -ExitCode 4 -Message 'Adoption requires clean tracked worktrees. Review and commit or stash tracked changes first.')
+    }
+    if ($State -eq 'operation-in-progress') {
+        throw (New-DevKitExitException -ExitCode 4 -Message 'Adoption is blocked while a merge, rebase, cherry-pick or revert is in progress. Finish it first.')
+    }
+    if ($State -eq 'ambiguous') {
+        throw (New-DevKitExitException -ExitCode 4 -Message 'Adoption found ambiguous repository identities. Reconcile the workspace configuration first.')
+    }
+    if ($State -eq 'pin-drift') {
+        throw (New-DevKitExitException -ExitCode 4 -Message 'Adoption found submodule pin drift. Align child commits to the recorded gitlinks before adopting; DevKit will not move them automatically.')
+    }
+    if ($State -eq 'paired') {
+        Write-Host 'Workspace is already adopted; no new checkpoint was written.'
+        $global:LASTEXITCODE = 0
+        return
+    }
+    if (-not $Approve) {
+        throw (New-DevKitExitException -ExitCode 3 -Message 'Adoption writes private sync metadata. Rerun with -Approve after reviewing status.')
+    }
+
+    $Created = New-DevKitSyncMetadataCommit -Workspace $Workspace
+    $VerifiedState = Get-DevKitSyncState -Workspace $Workspace -Checkpoint $Created
+    if ($VerifiedState -ne 'paired') {
+        throw "Adoption verification failed: expected paired, got $VerifiedState."
+    }
+    Write-Host "Workspace adopted: $VerifiedState"
+}

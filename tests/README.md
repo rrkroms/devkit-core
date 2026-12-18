@@ -12,7 +12,8 @@ Run only the suite that matches the change while iterating:
 | `Core` | Plain workspace, skills, roles, portable mode and update | Config, generator, runtime |
 | `Schema` | Schema matrix, payload enumeration, command rename | Config schema or payload |
 | `Git` | Git gateway, recovery, tracked paths, multi-repo | Gateway or repository policy |
-| `Private` | Collect, prune, restore, caps, links, rollback | Private data |
+| `Private` | Collect, prune, restore, caps, links, rollback, inventory and registration | Private data |
+| `Sync` | Status, adoption, metadata parentage, direct Git changes, dirty trees, operation and pin-drift refusals | Workspace sync |
 | `Reports` | Local and remote report sending | Reports |
 | `Folders` | Managed folder links and Git excludes | Folders |
 | `Workspace` | Superproject, backup, invalid input, doctor, exit codes | Workspace or exit codes |
@@ -24,7 +25,7 @@ Examples:
 pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1 -Suite Static
 
 # One integration area
-pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1 -Suite Private
+pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1 -Suite Sync
 
 # Full suite before a commit or release
 pwsh -NoProfile -ExecutionPolicy Bypass -File tests\Test-DevKitCore.ps1 -Suite All

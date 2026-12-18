@@ -52,7 +52,7 @@
 - Updated all documentation and examples for the runtime package, schema 2,
   engine modes, skills, private move-and-link and default reports.
 - Split the test suite into selectable `Static`, `Package`, `Core`, `Schema`,
-  `Git`, `Private`, `Reports`, `Folders` and `Workspace` suites. `Static`
+  `Git`, `Private`, `Sync`, `Reports`, `Folders` and `Workspace` suites. `Static`
   covers help, agent templates, documentation and examples; `All` remains the
   default and runs every suite.
 - Split always-loaded agent context from task procedures. The generated
@@ -60,8 +60,8 @@
   permissions, boundaries and a task router. Engine agents live in canonical
   `templates/agents/<agent>/` folders with `AGENT.md` for OpenCode,
   `AGENT.openclaude.md` for OpenClaude, and one task-context file per task area.
-  Git, private-data, report and setup procedures are generated under
-  `.devkit/generated/agents/project-devkit/` and loaded only when needed.
+  Git, private-data, inventory, sync, report and setup procedures are generated
+  under `.devkit/generated/agents/project-devkit/` and loaded only when needed.
   `setup` rebuilds the tree, removes the legacy `generated/agent-context/` tree,
   `validate` rejects a missing or stale file, and the `Static` suite enforces
   prompt size and router completeness.
@@ -99,6 +99,17 @@
   unsafe paths and product-tracked candidates, preserves external-link
   classification across scans, and requires a separate approved private commit
   for `devkit-tracked` sources.
+- Added `devkit sync -SyncAction status|adopt` for read-only workspace inspection
+  and approved current-state adoption. Status reports product, configured child
+  and private HEADs, branches, staged/unstaged state, real Git-dir operation
+  markers, submodule pins, checkpoint ID, inventory digest and live inventory
+  differences. Non-paired adoption requires `-Approve` and appends schema 1
+  checkpoints to `refs/devkit-sync/state` without creating product or private
+  working-branch commits, moving pins or rewriting history. Isolated alternate-
+  index staging preserves user files, compare-and-swap updates protect metadata
+  parentage, and dirty trees, in-progress operations, ambiguous identities,
+  unresolved HEADs and pin drift refuse unsafe adoption. Added the `Sync` suite
+  and on-demand OpenCode/OpenClaude sync procedure.
 
 ## 0.3.0
 

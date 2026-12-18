@@ -180,6 +180,50 @@ devkit inventory -Path C:\dev\my-project -InventoryAction register `
 `product-tracking-violation` means a private candidate is already
 product-tracked; untracking and any history cleanup is a separate owner decision.
 
+## Sync reports an unpaired or changed workspace
+
+Run read-only status and review the repository IDs, checkpoint, tracked state,
+pins, inventory differences and hint:
+
+```powershell
+devkit sync -Path C:\dev\my-project -SyncAction status
+```
+
+- `unpaired` means no checkpoint has anchored the current state.
+- `external-change` means a direct Git operation or inventory-manifest revision
+  changed the recorded state. Adopt only an intentional current state, or use a
+  separate owner-approved recovery workflow.
+- `dirty` means staged or unstaged tracked content exists in the product, a
+  configured child or `.devkit`. Commit or stash it first. Ignored local files
+  are allowed.
+- `operation-in-progress` means a merge, rebase, cherry-pick or revert must be
+  finished or aborted first. Sync resolves real Git directories, including
+  submodule `.git` files and linked worktrees.
+- `ambiguous` means repository identities are not unambiguous. Duplicate IDs in
+  config are rejected earlier as a config error; reconcile them before rerunning.
+- `pin-drift` means a child HEAD differs from the root gitlink. Make an explicit
+  owner decision about the child commit or root pin. DevKit never moves either
+  one automatically.
+- `paired` means current HEADs, branches, pins and the recorded inventory digest
+  match the checkpoint. Live inventory differences are still printed and must
+  be reviewed through the separate inventory workflow.
+
+If the current state is intentional and clean, anchor it explicitly:
+
+```powershell
+devkit sync -Path C:\dev\my-project -SyncAction adopt -Approve
+```
+
+Adoption writes only append-only private metadata at `refs/devkit-sync/state`.
+It creates no product or private working-branch commit and does not pair older
+history. Missing `-Approve` exits `3`; an unsafe adoption state exits `4`.
+Temporary metadata staging belongs under ignored `.devkit/sync/`; a user-owned
+`.devkit/checkpoint.json` is not a metadata-ref file and is left untouched.
+
+An unresolved or unborn Git HEAD exits `1` with an initial-commit or repair hint.
+A plain non-Git workspace directory has no product HEAD and is reported as a
+`directory`; the independent `.devkit` repository must still be valid.
+
 ## Mandatory skill is not ready or has drift
 
 ```text

@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'private', 'inventory', 'skills', 'update', 'report', 'version', 'help')]
+    [ValidateSet('init', 'setup', 'validate', 'doctor', 'git', 'private', 'inventory', 'sync', 'skills', 'update', 'report', 'version', 'help')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
@@ -51,6 +51,9 @@ param(
 
     [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')]
     [string]$InventoryTracking = 'devkit-ignored',
+
+    [ValidateSet('status', 'adopt')]
+    [string]$SyncAction = 'status',
 
     [string]$PrivateSource,
 
@@ -105,6 +108,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit private  -Path <project> -PrivateAction <action> [options]'
     Write-Host '  devkit inventory -Path <project> [-InventoryAction scan|list|status|verify|register] [-InventoryPath <path> [-InventoryTracking <class>]]'
+    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt] [-Approve]'
     Write-Host '  devkit skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
     Write-Host '  devkit update   -Path <project> [-Force]'
     Write-Host '  devkit report   -Path <project> [-ReportAction write|send|list] [options]'
@@ -152,6 +156,10 @@ function Show-DevKitHelp {
     Write-Host '                             external-link | devkit-git | local-only'
     Write-Host '  scan updates .devkit/private/manifest.json; it does not commit.'
     Write-Host ''
+    Write-Host 'Workspace sync:'
+    Write-Host '  -SyncAction <action>       status (default) | adopt'
+    Write-Host '  -Approve                   Write a private workspace checkpoint after review'
+    Write-Host ''
     Write-Host 'Skills:'
     Write-Host '  -SkillAction <action>      list (default) | add | remove | status'
     Write-Host '  -SkillId <id>              Catalog skill id for add or remove'
@@ -187,7 +195,7 @@ try {
     # Commands that need Git must fail with exit code 5 (missing runtime
     # dependency) when Git is not installed.
     $RequiresGit = $false
-    if ($Command -in 'init', 'setup', 'git', 'inventory') {
+    if ($Command -in 'init', 'setup', 'git', 'inventory', 'sync') {
         $RequiresGit = $true
     }
     if ($Command -eq 'private' -and $PrivateAction -in 'collect', 'prune', 'restore') {
@@ -424,6 +432,10 @@ try {
                 $InventoryArguments.InventoryTracking = $InventoryTracking
             }
             Invoke-DevKitInventory @InventoryArguments
+        }
+        'sync' {
+            $ProjectRoot = Resolve-DevKitProjectRootPath -Path $Path
+            Invoke-DevKitSync -ProjectRoot $ProjectRoot -SyncAction $SyncAction -Approve:$Approve
         }
         'skills' {
             $SkillArguments = @{
