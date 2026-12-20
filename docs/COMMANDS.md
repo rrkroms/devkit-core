@@ -414,20 +414,26 @@ operations.
 
 ## `sync`
 
-Inspects the current product, configured child and private DevKit repositories,
-or adopts their current compatible state into a private checkpoint. This phase
-does not commit product or private working branches, reset repositories, align
-submodule pins, merge, cherry-pick, rebase or contact remotes.
+Inspects workspace state, adopts current state into a private checkpoint, or
+performs an explicitly scoped reset or uncommit. It never contacts remotes,
+creates working-branch commits, aligns submodule pins implicitly, merges,
+cherry-picks, rebases or rewrites history.
 
 ```powershell
 devkit sync -Path C:\dev\my-project -SyncAction status
 devkit sync -Path C:\dev\my-project -SyncAction adopt -Approve
+devkit sync -Path C:\dev\my-project -SyncAction reset -Scope product -To <commit> -Approve -PreserveLocal
+devkit sync -Path C:\dev\my-project -SyncAction uncommit -Scope devkit -To <commit> -Approve -PreserveLocal
+devkit sync -Path C:\dev\my-project -SyncAction reset -Scope workspace -To <checkpoint> -Approve -PreserveLocal
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-SyncAction` | `status` | `status` or `adopt` |
-| `-Approve` | off | Append one current-state checkpoint after review |
+| `-SyncAction` | `status` | `status`, `adopt`, `reset` or `uncommit` |
+| `-Scope` | none | Required for `reset`/`uncommit`: `product`, `devkit` or `workspace` |
+| `-To` | none | Required for `reset`/`uncommit`: full 40-character commit id or workspace checkpoint id |
+| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions |
+| `-Approve` | off | Approve adoption, reset or uncommit after review |
 
 ### Read-only status
 
@@ -481,8 +487,85 @@ change agent definitions or move submodule pins. A direct Git commit, reset or
 branch change is reported as `external-change`; review it and adopt only if it
 is intentional. DevKit never silently reverses that operation.
 
-Missing approval exits `3`. Dirty trees, in-progress operations, ambiguous
-states and pin drift exit `4`. Config and unresolved-HEAD errors exit `1`.
+### Approved scoped reset and uncommit
+
+`reset` and `uncommit` require `-Scope`, `-To`, `-Approve` and
+`-PreserveLocal`; there are no defaults. Missing `-Scope` or `-To` exits `1`.
+When approval or local preservation is missing, DevKit validates the request
+read-only, prints the planned action, scope, target, affected repository
+branches, current-to-target HEADs and local snapshot coverage without local
+values, and exits `3` before any write. Usage, mapping and unavailable-target
+errors remain distinct from that approval refusal. No remote is contacted and
+no absent target is fetched.
+
+Both actions refuse an unsafe workspace with exit `4`: no existing checkpoint,
+dirty tracked worktrees, merge/rebase/cherry-pick/revert in progress, ambiguous
+repository identities, detached or unresolved Git branches, existing submodule
+pin drift or unusable targets.
+
+`-To` is a full 40-character commit id that must resolve locally:
+
+- `product` targets a commit in the product repository; `devkit` targets a
+  commit in the private `.devkit` repository. The commit must be an ancestor of
+  the target branch HEAD. For `product`, each configured submodule's root
+  gitlink at the target must match that child's current HEAD; reset refuses to
+  strand a different pin.
+- `workspace` targets a local schema 1 metadata checkpoint commit id. DevKit
+  first reads the checkpoint metadata, then requires it to be an ancestor of
+  the current `refs/devkit-sync/state` commit. Recorded product, child and
+  private branches must match current branches, the repository ID set must
+  match config without missing or duplicate mappings, and each recorded commit
+  must exist locally and be an ancestor of that repository's HEAD. Recorded
+  submodule pins must equal child HEADs and match the target product root
+  gitlinks. An absent object, pre-adoption or non-checkpoint commit, incomplete
+  metadata and a working-branch commit id are refused as workspace target
+  errors.
+
+Before mutation, DevKit acquires `.devkit/sync/operation.lock`, re-reads the
+workspace and metadata checkpoint, and refuses with exit `4` and no files
+changed if a branch HEAD, repository mapping or metadata checkpoint changed
+while acquiring the lock.
+
+Both actions first write a local snapshot to temporary staging. The snapshot
+records local tool overlays (`profile/tools/`), `config.local.json`,
+`reports/git.log`, and mount and recorded collected-source link definitions
+without local values. External dataset content is never followed, enumerated or
+copied. On success the snapshot is promoted to `.devkit/backups/sync-<id>/`
+with `manifest.json`.
+
+`reset` hard-resets only the selected repositories: `product`, `devkit`, or the
+configured children, product and private repository for `workspace` in that
+order. It restores the local snapshot, then runs `setup` without repeating
+real-folder tool migration, inventory `verify` and validation. A real tool
+directory still requires its explicit owner migration; reset refuses it and
+rolls back rather than migrating implicitly. Reset refuses to finish while
+setup or validation leaves tracked changes, and workspace reset must reproduce
+the target checkpoint inventory digest. On success it appends a schema 1
+checkpoint with `operation=reset`, `scope`, `target`, the restored HEADs and
+the inventory digest, reports `State: paired`, and prints the operation, scope,
+target and backup path.
+
+`uncommit` soft-resets only the selected repositories to the target commits.
+The former committed content stays staged, local files are restored, and setup,
+inventory verify and validation are skipped. It appends an audit checkpoint
+with `operation=uncommit` and reports `State: dirty` with staged changes so the
+user can review, edit, commit or stash them. DevKit does not regenerate tracked
+inputs or create a working-branch commit.
+
+If a reset or uncommit fails after mutation begins, DevKit restores only the
+repositories changed or touched by this operation to their original HEADs using
+expected-old checks where applicable, restores the local snapshot, reverts a
+newly written metadata ref with an expected-old check and exits `4` with
+rollback status and the retained backup path. Unchanged repositories are
+skipped. An incomplete rollback names each affected repository, the failed step
+and the retained backup, and does not hide partial state. A lock at
+`.devkit/sync/operation.lock` serializes sync mutations; review and remove a
+stale lock only when no sync operation is running.
+
+Missing approval or local preservation exits `3`. Unsafe state, invalid,
+incomplete or unavailable target, failed setup or validation, concurrent change
+under the lock, and rollback exit `4`. Usage, config and unresolved-HEAD errors
+exit `1`.
 
 ## `skills`
 
@@ -615,10 +698,11 @@ command.
 
 `validate` always uses `2` for a validation failure. Commands that require
 Git exit `5` when Git is not installed (missing runtime dependency). A missing
-approval exits `3` (`report send`, private `prune`/`restore` and non-paired
-`sync adopt`), and a safety or policy refusal exits `4` (private-data rules,
-tracked-path and `-Force` guards, mandatory-skill removal and unsafe sync
-adoption states). Usage, config and environment errors remain
+approval or preservation gate exits `3` (`report send`, private
+`prune`/`restore`, non-paired `sync adopt` and scoped sync
+`reset`/`uncommit`), and a safety or policy refusal exits `4` (private-data
+rules, tracked-path and `-Force` guards, mandatory-skill removal and unsafe sync
+adoption or reset/uncommit states). Usage, config and environment errors remain
 `1`. The Git gateway passes through the Git exit code for any other result.
 
 ## Typical workflow

@@ -63,6 +63,7 @@
     Write-Check -Condition ($ZipEntries -contains 'templates/tools.json') -Message 'package carries templates/tools.json'
     Write-Check -Condition ($ZipEntries -contains 'src/Lib/Inventory.ps1') -Message 'package carries the inventory engine'
     Write-Check -Condition ($ZipEntries -contains 'src/Lib/Sync.ps1') -Message 'package carries the sync engine'
+    Write-Check -Condition ($ZipEntries -contains 'src/Lib/SyncReset.ps1') -Message 'package carries the scoped sync reset engine'
     Write-Check -Condition ($ZipEntries -contains 'src/Commands/Invoke-DevKitInventory.ps1') -Message 'package carries the inventory command'
     $TemplateReparsePoints = @(Get-ChildItem -LiteralPath (Join-Path $script:RuntimeRoot 'templates') -Recurse -Force |
             Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint })

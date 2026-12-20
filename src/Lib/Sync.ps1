@@ -134,14 +134,26 @@ function Get-DevKitSyncWorkspace {
 function Get-DevKitSyncCheckpoint {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)][string]$ProjectRoot
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [AllowEmptyString()][string]$Commit = ''
     )
 
     $RepositoryPath = Join-Path $ProjectRoot '.devkit'
-    $RefResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('rev-parse', '--verify', 'refs/devkit-sync/state')
-    if ($RefResult.ExitCode -ne 0) {
-        $global:LASTEXITCODE = 0
-        return $null
+    if ([string]::IsNullOrWhiteSpace($Commit)) {
+        $RefResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('rev-parse', '--verify', 'refs/devkit-sync/state')
+        if ($RefResult.ExitCode -ne 0) {
+            $global:LASTEXITCODE = 0
+            return $null
+        }
+    }
+    else {
+        if ($Commit -notmatch '^[0-9a-fA-F]{40}$') {
+            throw 'Workspace checkpoint targets must be full 40-character metadata commit ids.'
+        }
+        $RefResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('rev-parse', '--verify', ($Commit + '^{commit}'))
+        if ($RefResult.ExitCode -ne 0) {
+            throw (New-DevKitExitException -ExitCode 4 -Message "Workspace checkpoint is not available locally: '$Commit'.")
+        }
     }
     $Commit = ([string]$RefResult.Output | Select-Object -Last 1).Trim()
     if ($Commit -notmatch '^[0-9a-f]{40}$') {
@@ -213,7 +225,10 @@ function Get-DevKitSyncState {
 function New-DevKitSyncMetadataCommit {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)]$Workspace
+        [Parameter(Mandatory = $true)]$Workspace,
+        [ValidateSet('adopt', 'reset', 'uncommit')][string]$Operation = 'adopt',
+        [AllowEmptyString()][string]$Scope = '',
+        [AllowEmptyString()][string]$Target = ''
     )
 
     $ProjectRoot = $Workspace.ProjectRoot
@@ -225,7 +240,9 @@ function New-DevKitSyncMetadataCommit {
     }
     $Checkpoint = [pscustomobject][ordered]@{
         schema       = 1
-        operation    = 'adopt'
+        operation    = $Operation
+        scope        = $Scope
+        target       = $Target
         adoptedAt    = (Get-Date).ToUniversalTime().ToString('o')
         parent       = $PreviousRef
         product      = [pscustomobject]@{
@@ -292,7 +309,7 @@ function New-DevKitSyncMetadataCommit {
             throw "Could not write sync metadata tree. $($TreeResult.Output -join ' ')"
         }
         $Tree = ([string]$TreeResult.Output | Select-Object -Last 1).Trim()
-        $Message = 'DevKit sync adopt ' + $(if ([string]::IsNullOrWhiteSpace($Workspace.Product.head)) { 'unborn' } else { $Workspace.Product.head.Substring(0, [Math]::Min(12, $Workspace.Product.head.Length)) })
+        $Message = "DevKit sync $Operation " + $(if ([string]::IsNullOrWhiteSpace($Workspace.Product.head)) { 'unborn' } else { $Workspace.Product.head.Substring(0, [Math]::Min(12, $Workspace.Product.head.Length)) })
         $CommitArgs = @('commit-tree', $Tree)
         if (-not [string]::IsNullOrWhiteSpace($PreviousRef)) {
             $CommitArgs += @('-p', $PreviousRef)
@@ -309,7 +326,7 @@ function New-DevKitSyncMetadataCommit {
             throw "Could not update sync metadata ref without replacing a concurrent checkpoint. $($UpdateResult.Output -join ' ')"
         }
         $RefUpdated = $true
-        $Actual = Get-DevKitSyncCheckpoint -ProjectRoot $ProjectRoot
+        $Actual = Get-DevKitSyncCheckpoint -ProjectRoot $ProjectRoot -Commit $Commit
         if ($null -eq $Actual) {
             throw 'Sync metadata checkpoint could not be read after update.'
         }
@@ -317,13 +334,22 @@ function New-DevKitSyncMetadataCommit {
         return $Actual
     }
     catch {
+        $OriginalError = $_
+        $RevertFailure = ''
         if ($RefUpdated -and -not [string]::IsNullOrWhiteSpace($Commit)) {
-            if (-not [string]::IsNullOrWhiteSpace($PreviousRef)) {
-                $null = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('update-ref', 'refs/devkit-sync/state', $PreviousRef, $Commit)
+            $Revert = if (-not [string]::IsNullOrWhiteSpace($PreviousRef)) {
+                Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('update-ref', 'refs/devkit-sync/state', $PreviousRef, $Commit)
             }
             else {
-                $null = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('update-ref', '-d', 'refs/devkit-sync/state', $Commit)
+                Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('update-ref', '-d', 'refs/devkit-sync/state', $Commit)
             }
+            if ($Revert.ExitCode -ne 0) {
+                $RevertFailure = ($Revert.Output -join ' ')
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($RevertFailure)) {
+            $ExitCode = Get-DevKitErrorExitCode -ErrorRecord $OriginalError
+            throw (New-DevKitExitException -ExitCode $ExitCode -Message "$($OriginalError.Exception.Message) The sync metadata ref could not be reverted: $RevertFailure")
         }
         throw
     }
@@ -344,9 +370,32 @@ function Invoke-DevKitSync {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt')][string]$SyncAction,
+        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit')][string]$SyncAction,
+        [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')][string]$Scope = '',
+        [string]$To = '',
+        [switch]$PreserveLocal,
         [switch]$Approve
     )
+
+    if ($SyncAction -in @('reset', 'uncommit')) {
+        if ([string]::IsNullOrWhiteSpace($Scope)) {
+            throw 'Pass -Scope product, devkit or workspace for reset and uncommit.'
+        }
+        if ([string]::IsNullOrWhiteSpace($To)) {
+            throw 'Pass -To with the full target commit or workspace checkpoint id.'
+        }
+        $Plan = Get-DevKitSyncResetPlan -ProjectRoot $ProjectRoot -SyncAction $SyncAction -Scope $Scope -To $To
+        if (-not $Approve -or -not $PreserveLocal) {
+            Show-DevKitSyncResetPlan -Plan $Plan
+            $Missing = @()
+            if (-not $Approve) { $Missing += '-Approve' }
+            if (-not $PreserveLocal) { $Missing += '-PreserveLocal' }
+            $Required = if ($Missing.Count -eq 2) { 'both -Approve and -PreserveLocal' } else { $Missing[0] }
+            throw (New-DevKitExitException -ExitCode 3 -Message "Scoped reset and uncommit require $Required. Review the plan and rerun with both -Approve and -PreserveLocal.")
+        }
+        Invoke-DevKitSyncReset -Plan $Plan
+        return
+    }
 
     $Workspace = Get-DevKitSyncWorkspace -ProjectRoot $ProjectRoot
     $Checkpoint = Get-DevKitSyncCheckpoint -ProjectRoot $ProjectRoot

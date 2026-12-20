@@ -186,6 +186,9 @@ mode: subagent
     Assert-Content -Path (Join-Path $AgentContextRoot 'inventory.md') -Pattern 'project-git|devkit-git' -Label 'inventory context covers tracking recommendations'
     Assert-Content -Path (Join-Path $AgentContextRoot 'sync.md') -Pattern 'devkit sync -SyncAction status' -Label 'sync context uses the literal status command'
     Assert-Content -Path (Join-Path $AgentContextRoot 'sync.md') -Pattern 'devkit sync -SyncAction adopt -Approve' -Label 'sync context requires adoption approval'
+    Assert-Content -Path (Join-Path $AgentContextRoot 'sync.md') -Pattern 'devkit sync -SyncAction reset -Scope' -Label 'sync context uses the literal scoped reset command'
+    Assert-Content -Path (Join-Path $AgentContextRoot 'sync.md') -Pattern 'devkit sync -SyncAction uncommit -Scope' -Label 'sync context uses the literal scoped uncommit command'
+    Assert-Content -Path (Join-Path $AgentContextRoot 'sync.md') -Pattern '-PreserveLocal' -Label 'sync context requires local preservation'
     Assert-Path -Path (Join-Path $Plain '.devkit/generated/tools/opencode/agents/project-devkit.md') -Label 'OpenCode project-devkit agent'
 
     $StaleContext = Join-Path $AgentContextRoot 'stale.md'

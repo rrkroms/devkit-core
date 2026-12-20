@@ -221,3 +221,5 @@
     Write-Check -Condition ($UnbornStatus.ExitCode -eq 1 -and $UnbornStatus.Output -match 'Could not resolve HEAD') -Message "unborn product HEAD fails with actionable text: $($UnbornStatus.Output)"
 
     Write-Host ''
+
+. (Join-Path $PSScriptRoot '11-sync-reset.ps1')

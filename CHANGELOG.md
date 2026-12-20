@@ -110,6 +110,28 @@
   parentage, and dirty trees, in-progress operations, ambiguous identities,
   unresolved HEADs and pin drift refuse unsafe adoption. Added the `Sync` suite
   and on-demand OpenCode/OpenClaude sync procedure.
+- Added approved scoped `devkit sync -SyncAction reset|uncommit` with explicit
+  `-Scope product|devkit|workspace`, full 40-character `-To`, `-Approve` and
+  `-PreserveLocal` gates. Missing approval or local preservation prints the
+  validated plan (action, scope, target, affected branches and HEAD changes,
+  snapshot coverage without local values) and exits `3` before any write.
+  Reset hard-resets only the scoped repositories, restores local overlays,
+  config, audit log and mount or collected-source link definitions without
+  following external datasets, then runs setup without repeating real-folder
+  tool migration, inventory verify and validation before appending
+  `operation=reset` metadata and reporting `paired`. Uncommit soft-resets the
+  scoped repositories, leaves former committed changes staged and reports
+  `dirty`. Workspace targets are local schema 1 metadata checkpoints validated
+  for complete mappings, branches, child commits and root gitlinks before
+  ancestry; absent, pre-adoption, incomplete and mismatched targets refuse
+  distinctly. Product-only reset refuses to strand a submodule pin. An
+  exclusive lock revalidates HEADs, mappings and metadata before mutation.
+  Failures after mutation restore only changed or touched repositories with
+  expected-old checks, restore local content, revert metadata with
+  compare-and-swap, retain the backup and report affected repositories and
+  failed steps when rollback is incomplete. Added `Sync` tests for gates and
+  plans, both scopes, workspace checkpoints, submodule pins, snapshot links,
+  refusals, rollback and concurrency.
 
 ## 0.3.0
 

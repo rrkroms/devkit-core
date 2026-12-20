@@ -52,8 +52,15 @@ param(
     [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')]
     [string]$InventoryTracking = 'devkit-ignored',
 
-    [ValidateSet('status', 'adopt')]
+    [ValidateSet('status', 'adopt', 'reset', 'uncommit')]
     [string]$SyncAction = 'status',
+
+    [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')]
+    [string]$Scope = '',
+
+    [string]$To = '',
+
+    [switch]$PreserveLocal,
 
     [string]$PrivateSource,
 
@@ -108,7 +115,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit private  -Path <project> -PrivateAction <action> [options]'
     Write-Host '  devkit inventory -Path <project> [-InventoryAction scan|list|status|verify|register] [-InventoryPath <path> [-InventoryTracking <class>]]'
-    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt] [-Approve]'
+    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt|reset|uncommit] [options]'
     Write-Host '  devkit skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
     Write-Host '  devkit update   -Path <project> [-Force]'
     Write-Host '  devkit report   -Path <project> [-ReportAction write|send|list] [options]'
@@ -157,8 +164,12 @@ function Show-DevKitHelp {
     Write-Host '  scan updates .devkit/private/manifest.json; it does not commit.'
     Write-Host ''
     Write-Host 'Workspace sync:'
-    Write-Host '  -SyncAction <action>       status (default) | adopt'
-    Write-Host '  -Approve                   Write a private workspace checkpoint after review'
+    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit'
+    Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit)'
+    Write-Host '  -To <commit>               Full 40-character commit id or workspace checkpoint id'
+    Write-Host '  -PreserveLocal             Snapshot local overlays, config, audit and mount links'
+    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit after review'
+    Write-Host '  Reset runs setup and validation; uncommit leaves staged changes. No remote or pin moves.'
     Write-Host ''
     Write-Host 'Skills:'
     Write-Host '  -SkillAction <action>      list (default) | add | remove | status'
@@ -435,7 +446,15 @@ try {
         }
         'sync' {
             $ProjectRoot = Resolve-DevKitProjectRootPath -Path $Path
-            Invoke-DevKitSync -ProjectRoot $ProjectRoot -SyncAction $SyncAction -Approve:$Approve
+            $SyncArguments = @{
+                ProjectRoot   = $ProjectRoot
+                SyncAction   = $SyncAction
+                PreserveLocal = $PreserveLocal
+                Approve       = $Approve
+            }
+            if ($Scope) { $SyncArguments.Scope = $Scope }
+            if ($To) { $SyncArguments.To = $To }
+            Invoke-DevKitSync @SyncArguments
         }
         'skills' {
             $SkillArguments = @{

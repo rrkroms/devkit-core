@@ -24,8 +24,9 @@ the installed runtime is the default and a project may opt into a portable copy.
   the original path back: a file link for a file, one entry-folder junction for
   a directory. Destructive prune and restore stay separate approved actions.
 - Maintains a schema 3 private-data inventory and read-only workspace sync
-  status; approved adoption records private checkpoints without creating product
-  or private working-branch commits.
+  status. Approved adoption records private checkpoints, and explicitly scoped,
+  approved reset or uncommit restores recorded targets with local preservation
+  and rollback.
 - Installs catalogued skills from Git at pinned full commit SHAs into
   `.devkit/skills` and records them in `skills/lock.json`.
 - Validates links, folder targets, Git excludes, the project DevKit repository
@@ -88,7 +89,7 @@ when `-EngineMode portable` is not requested. The parent project excludes
 | `devkit git` | Run a policy-checked Git command against `.devkit` |
 | `devkit private` | Collect, verify, prune, restore or list private project data |
 | `devkit inventory` | Scan, list, check or explicitly register private and local-only inventory entries |
-| `devkit sync` | Inspect workspace state or approve a private current-state checkpoint |
+| `devkit sync` | Inspect workspace state, adopt a checkpoint or run an approved scoped reset/uncommit |
 | `devkit skills` | List, add, remove or check catalogued skills |
 | `devkit update` | Update a portable engine from the system runtime |
 | `devkit report` | Write, list or send a sanitized maintainer report |
@@ -212,8 +213,10 @@ table.
 - It never adds private path rules to a tracked `.gitignore`; it uses
   `.git/info/exclude`.
 - It never operates on a product repository through the DevKit Git gateway.
-- Sync reads product and child state but writes only approved private sync
-  metadata; it never moves working branches or submodule pins.
+- Status and adoption read product and child state and write only approved
+  private sync metadata. Approved scoped reset/uncommit move only the named
+  branch refs after local preservation, keep rollback data and never contact
+  remotes, align submodule pins implicitly or rewrite history.
 - It refuses to replace tracked paths.
 - It backs up existing paths under the project's `.devkit/backups/` before
   `-Force` replacement.

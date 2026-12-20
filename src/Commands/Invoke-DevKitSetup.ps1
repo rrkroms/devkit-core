@@ -8,7 +8,8 @@ function Invoke-DevKitSetup {
         [string]$ConfigPath,
         [switch]$Force,
         [switch]$DryRun,
-        [switch]$SkipValidate
+        [switch]$SkipValidate,
+        [switch]$SkipToolMigration
     )
 
     $ProjectRoot = Get-DevKitProjectRoot -Path $Path
@@ -31,6 +32,10 @@ function Invoke-DevKitSetup {
     $RealToolRoots = @(Get-DevKitRealToolRootTools -Tools $Tools)
     foreach ($Tool in $RealToolRoots) {
         Assert-DevKitPathNotTracked -Path $Tool.RootPath
+    }
+    if ($SkipToolMigration -and $RealToolRoots.Count -gt 0) {
+        $RootList = (@($RealToolRoots | ForEach-Object { $_.RootPath }) -join ', ')
+        throw (New-DevKitExitException -ExitCode 4 -Message "Real tool directories require explicit owner migration and are not migrated during reset: $RootList. No files were changed.")
     }
     foreach ($Tool in @($Tools | Where-Object { $_.Enabled -and (Test-Path -LiteralPath $_.OverlayPath) })) {
         Assert-DevKitPathNotTracked -Path $Tool.OverlayPath
@@ -87,8 +92,10 @@ function Invoke-DevKitSetup {
         }
         $GeneratedSecrets = New-DevKitGeneratedSecrets -ProjectRoot $ProjectRoot -Config $Config
 
-        foreach ($Tool in $RealToolRoots) {
-            $MigrationStates += Start-DevKitToolMigration -Tool $Tool -ProjectRoot $ProjectRoot -Tools $Tools
+        if (-not $SkipToolMigration) {
+            foreach ($Tool in $RealToolRoots) {
+                $MigrationStates += Start-DevKitToolMigration -Tool $Tool -ProjectRoot $ProjectRoot -Tools $Tools
+            }
         }
 
         $GeneratedSkills = New-DevKitGeneratedSharedSkills -ProjectRoot $ProjectRoot -Tools $Tools

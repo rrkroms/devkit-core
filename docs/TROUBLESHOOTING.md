@@ -224,6 +224,71 @@ An unresolved or unborn Git HEAD exits `1` with an initial-commit or repair hint
 A plain non-Git workspace directory has no product HEAD and is reported as a
 `directory`; the independent `.devkit` repository must still be valid.
 
+## Sync reset or uncommit fails
+
+Scoped reset and uncommit require explicit `-Scope`, `-To`, `-Approve` and
+`-PreserveLocal`; there are no defaults. For example:
+
+```powershell
+devkit sync -Path C:\dev\my-project -SyncAction reset -Scope product -To <commit> -Approve -PreserveLocal
+devkit sync -Path C:\dev\my-project -SyncAction uncommit -Scope workspace -To <checkpoint> -Approve -PreserveLocal
+```
+
+- `Pass -Scope` or `Pass -To` exits `1`. Supply `product`, `devkit` or
+  `workspace` and the full 40-character target id.
+- Missing `-Approve` or `-PreserveLocal` prints the plan (action, scope,
+  target, affected branches and HEAD changes, snapshot roots, with no local
+  values) and exits `3` before any write. Review status and the planned target
+  before approving; never rely on a default scope or target.
+- `Target commit is not available locally` or `Workspace checkpoint is not
+  available locally` means Git cannot resolve the target object. Fetch it
+  through an approved owner workflow first; DevKit never contacts a remote for
+  reset or uncommit.
+- `not a complete DevKit sync checkpoint` or `not a complete schema 1
+  checkpoint` means the workspace target is missing, empty, invalid or lacks
+  checkpoint metadata or an inventory digest. A pre-adoption commit or a
+  working-branch commit is not a workspace checkpoint.
+- `is not an ancestor of` means the target is outside the current branch
+  history. Choose a reachable commit, or for workspace scope choose a schema 1
+  metadata checkpoint reachable in `refs/devkit-sync/state`.
+- Workspace target errors such as `Workspace target branches differ`,
+  `repository mappings`, `mapping for repository ... is incomplete`, `root
+  gitlink does not match` or `ambiguous pin` mean the checkpoint does not
+  describe the current branch, config or child layout. Reconcile it explicitly;
+  DevKit will not realign branches, children or pins during reset.
+- `Product reset would leave submodule ... at a different pin` means a
+  product-only reset would strand a child. Make an explicit child decision or
+  use `-Scope workspace` with a checkpoint that records matching child targets.
+- `Reset requires clean tracked worktrees`, `operation in progress`, `ambiguous
+  repository identities`, `attached Git branches` or `existing submodule pin
+  drift` are preflight refusals. Commit or stash tracked changes, finish the Git
+  operation, reattach the branch, fix duplicate IDs or align pins first.
+- `Another sync operation is active or left a lock` means
+  `.devkit/sync/operation.lock` exists. Confirm no sync operation is running
+  before removing a stale lock.
+- `changed ... while acquiring the operation lock` means a branch HEAD,
+  repository mapping or metadata checkpoint changed between planning and lock
+  acquisition. No files were changed; review status and retry.
+- `Real tool directories require explicit owner migration and are not migrated
+  during reset` means reset will not migrate a real `.opencode` or
+  `.openclaude` directory. Run the owner-approved `devkit setup -Force`
+  migration first or move the real folder explicitly, then retry.
+- `did not reproduce the target inventory digest` or `Post-reset setup or
+  validation left tracked changes` means reset was rolled back. Inspect the
+  printed backup path and the target checkpoint.
+- A failed reset or uncommit reports `Rollback completed. Restored
+  repositories: ...` or `Rollback completed. No repository refs or content
+  needed restoration.` Only repositories changed or touched by the operation
+  are restored and reported; unchanged repositories are skipped. `Rollback
+  incomplete. Affected repositories: ... Failed: ...` lists each affected
+  repository or failed step. The retained backup is under
+  `.devkit/backups/sync-<id>/`; original HEADs and local content were restored
+  and metadata was not advanced. Review the backup manifest before retrying.
+  The manifest records local files and mount link definitions without copying
+  external dataset content.
+- `uncommit` intentionally ends `dirty` with `staged=True`: former committed
+  content is staged for review. Edit, commit or stash it, then rerun `status`.
+
 ## Mandatory skill is not ready or has drift
 
 ```text

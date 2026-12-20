@@ -322,6 +322,9 @@ function Get-DevKitInventoryTreeItems {
             continue
         }
         $Relative = if ([string]::IsNullOrWhiteSpace($RelativeBase)) { $Item.Name } else { $RelativeBase + '/' + $Item.Name }
+        if ($Relative -eq '.devkit/sync' -and $Item.PSIsContainer -and -not (Test-DevKitIsLink -Item $Item)) {
+            continue
+        }
         $IsLink = Test-DevKitIsLink -Item $Item
         $Kind = if ($Item.PSIsContainer) { 'directory' } else { 'file' }
         if ($IsLink) {
@@ -605,7 +608,7 @@ function Get-DevKitInventoryEntry {
     $Size = [long]0
     if ($Item.Kind -eq 'file') {
         $File = Get-Item -LiteralPath $Item.FullName -Force
-        $Size = [long]$File.Length
+        $Size = if ($RelativePath -eq '.devkit/private/manifest.json') { [long]0 } else { [long]$File.Length }
         if ($Management -in @('config', 'agent-instructions', 'project-context', 'agent-definition', 'skill', 'skill-lock', 'tool-template', 'profile-source', 'private-source', 'private-docs', 'collected', 'development-document', 'development-plan', 'report')) {
             $Hash = Get-DevKitFileHash -Path $Item.FullName
         }

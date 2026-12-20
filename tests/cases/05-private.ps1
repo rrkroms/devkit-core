@@ -473,8 +473,13 @@
         '/docs/ARCHITECTURE_CHECKLIST.md',
         '/plan/notes.md'
     )
+    Write-DevKitTextFile -Path (Join-Path $InventoryProject '.devkit/sync/operation.lock') -Content ''
     $InventoryScan = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'scan')
     Write-Check -Condition ($InventoryScan.ExitCode -eq 0) -Message "inventory scan succeeds: $($InventoryScan.Output)"
+    $InventorySelfEntry = @((Read-DevKitPrivateManifest -ProjectRoot $InventoryProject).inventory | Where-Object { $_.path -eq '.devkit/private/manifest.json' }) | Select-Object -First 1
+    Write-Check -Condition ($null -ne $InventorySelfEntry -and [long]$InventorySelfEntry.size -eq 0) -Message 'inventory manifest uses a volatile self-size'
+    $InventorySyncEntries = @((Read-DevKitPrivateManifest -ProjectRoot $InventoryProject).inventory | Where-Object { $_.path -like '.devkit/sync/*' })
+    Write-Check -Condition ($InventorySyncEntries.Count -eq 0) -Message 'transient sync operation files stay out of the durable inventory'
 
     $InventoryList = Invoke-DevKit -Arguments @('inventory', '-Path', $InventoryProject, '-InventoryAction', 'list')
     Write-Check -Condition ($InventoryList.ExitCode -eq 0) -Message 'inventory list succeeds'
