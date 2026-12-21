@@ -95,6 +95,12 @@ An existing overlay destination is never merged or overwritten. Move
 `.devkit/profile/tools/<tool-id>/` aside or reconcile it before rerunning. The
 overlay is local-only and must stay ignored by `/profile/tools/`.
 
+`devkit setup -NoToolMigration` skips real-folder migration without refusing
+and leaves real folders untouched. It prints `Skipped real tool-folder
+migration: <root>` and skips automatic validation while real tool roots remain;
+`-DryRun` prints `Migration skipped`. Ordinary setup without `-NoToolMigration`
+still refuses without `-Force`, and reset still refuses real tool folders.
+
 ## Overlay agent or skill conflicts
 
 An overlay agent may not replace a different definition with the same filename,
@@ -288,6 +294,41 @@ devkit sync -Path C:\dev\my-project -SyncAction uncommit -Scope workspace -To <c
   external dataset content.
 - `uncommit` intentionally ends `dirty` with `staged=True`: former committed
   content is staged for review. Edit, commit or stash it, then rerun `status`.
+
+## Sync commit fails
+
+`devkit sync -SyncAction commit -Message <message> -Approve` commits only
+staged tracked changes in affected repositories and never moves pins or runs
+hooks. Review the read-only plan printed without `-Approve`; missing approval
+exits `3` with no files changed.
+
+- `Pass -Message` exits `1`. Supply a non-empty message shared by every
+  affected repository; do not pass `-Scope` or `-PreserveLocal`.
+- `Commit requires at least one non-empty staged change`, `staged tree equal to
+  its parent tree`, `unstaged tracked changes in affected repository` or
+  `staged gitlink changes for configured children` are preflight refusals.
+  Stage only the intended tracked changes, commit or revert unrelated edits,
+  and align child gitlinks through a separate owner decision.
+- `existing sync metadata checkpoint`, `existing submodule pin drift`,
+  `operation in progress`, `attached Git branches`, `ambiguous repository
+  identities` and `author and committer identity` are preflight refusals.
+  Adopt first, finish Git operations, reattach branches, fix duplicate IDs,
+  reconcile pins or configure Git identity, then retry.
+- `Setup, inventory verification or validation changed tracked files` means
+  setup or validation modified tracked inputs before any commit was created.
+  Stage or revert those changes and rerun; no commits were created.
+- `changed ... while acquiring the operation lock` means metadata, HEADs,
+  branches, mappings, pins or staged trees changed between planning and lock
+  acquisition. No files were changed; review status and retry.
+- A failed commit after a ref update reports `Rollback completed` or `Rollback
+  incomplete`. Complete rollback restores refs, saved indexes, tracked content
+  and new metadata with expected-old/new checks and removes transient backups.
+  Incomplete rollback names each repository's ref, index and content state,
+  metadata state and retained index backups under
+  `.devkit/backups/sync-commit-<id>/`; inspect `rollback.txt` before retrying.
+- A child-only commit may report `pin-drift`: the child branch advanced while
+  the root gitlink stayed unchanged. Resolve the pin through a separate
+  approved owner decision; commit never moves pins.
 
 ## Mandatory skill is not ready or has drift
 

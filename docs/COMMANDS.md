@@ -66,6 +66,7 @@ devkit setup -Path C:\dev\my-project
 | `-Force` | off | Replace existing non-link paths after backup |
 | `-DryRun` | off | Print the plan without changing files |
 | `-SkipValidate` | off | Do not validate after setup |
+| `-NoToolMigration` | off | Skip real tool-folder migration without refusing; leaves real folders untouched |
 
 `setup` is idempotent. Existing links that already point to the generated
 target are left unchanged. An existing regular file or directory is replaced
@@ -172,6 +173,12 @@ by the project DevKit repository. If it is tracked, untrack it with the reported
 `git rm --cached` step first. An existing
 `.devkit/profile/tools/<tool-id>/` destination is never merged or overwritten;
 move it aside or resolve it before rerunning.
+
+`-NoToolMigration` skips real tool-folder migration without refusing and leaves
+real folders untouched. It prints `Skipped real tool-folder migration: <root>`
+and skips automatic validation while real tool roots remain; `-SkipValidate`
+still applies. `-DryRun` prints `Migration skipped`. Ordinary setup still
+refuses without `-Force`, and reset still refuses real tool folders.
 
 Migration is staged:
 
@@ -414,10 +421,10 @@ operations.
 
 ## `sync`
 
-Inspects workspace state, adopts current state into a private checkpoint, or
-performs an explicitly scoped reset or uncommit. It never contacts remotes,
-creates working-branch commits, aligns submodule pins implicitly, merges,
-cherry-picks, rebases or rewrites history.
+Inspects workspace state, adopts current state into a private checkpoint,
+performs an explicitly scoped reset or uncommit, or creates approved selective
+coordinated commits. It never contacts remotes, aligns submodule pins
+implicitly, merges, cherry-picks, rebases or rewrites history.
 
 ```powershell
 devkit sync -Path C:\dev\my-project -SyncAction status
@@ -425,15 +432,17 @@ devkit sync -Path C:\dev\my-project -SyncAction adopt -Approve
 devkit sync -Path C:\dev\my-project -SyncAction reset -Scope product -To <commit> -Approve -PreserveLocal
 devkit sync -Path C:\dev\my-project -SyncAction uncommit -Scope devkit -To <commit> -Approve -PreserveLocal
 devkit sync -Path C:\dev\my-project -SyncAction reset -Scope workspace -To <checkpoint> -Approve -PreserveLocal
+devkit sync -Path C:\dev\my-project -SyncAction commit -Message 'Update project files' -Approve
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-SyncAction` | `status` | `status`, `adopt`, `reset` or `uncommit` |
-| `-Scope` | none | Required for `reset`/`uncommit`: `product`, `devkit` or `workspace` |
+| `-SyncAction` | `status` | `status`, `adopt`, `reset`, `uncommit` or `commit` |
+| `-Scope` | none | Required for `reset`/`uncommit`: `product`, `devkit` or `workspace`; rejected by `commit` |
 | `-To` | none | Required for `reset`/`uncommit`: full 40-character commit id or workspace checkpoint id |
-| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions |
-| `-Approve` | off | Approve adoption, reset or uncommit after review |
+| `-Message` | none | Required non-empty message for `commit`; shared by every affected repository and never stored |
+| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions; rejected by `commit` |
+| `-Approve` | off | Approve adoption, reset, uncommit or commit after review |
 
 ### Read-only status
 
@@ -562,10 +571,60 @@ and the retained backup, and does not hide partial state. A lock at
 `.devkit/sync/operation.lock` serializes sync mutations; review and remove a
 stale lock only when no sync operation is running.
 
-Missing approval or local preservation exits `3`. Unsafe state, invalid,
-incomplete or unavailable target, failed setup or validation, concurrent change
-under the lock, and rollback exit `4`. Usage, config and unresolved-HEAD errors
-exit `1`.
+### Approved selective commits
+
+`commit` creates working-branch commits only in repositories with staged
+tracked changes. It accepts no `-Scope` or `-PreserveLocal`, takes no snapshot,
+does not reset worktrees and never moves submodule pins. `-Message` is required
+and non-empty; the same message is used for every affected repository and is
+never stored in checkpoint metadata. Without `-Approve`, DevKit validates the
+request read-only, prints the plan (action, message, affected repository IDs,
+branches, current HEADs, staged tree IDs, metadata intent and expected state)
+and exits `3` before any write.
+
+Selection is by staged tracked changes only: product changes commit the product
+repository; child changes commit only that child and leave the root gitlink
+untouched; `.devkit` changes commit only the private repository; product plus
+private changes create coordinated commits with the shared message. Unaffected
+repositories are not committed and may stay dirty. The reported state is
+`pin-drift` after a child-only commit that leaves the root pin behind, `dirty`
+when an unaffected repository is dirty, and `paired` otherwise.
+
+`commit` refuses with exit `4` and no commits created for: no staged changes,
+an affected repository with unstaged tracked changes or a staged tree equal to
+its parent tree (empty commit), staged gitlink changes for configured children,
+missing checkpoint, merge/rebase/cherry-pick/revert in progress, detached or
+unresolved branches, duplicate repository IDs, existing submodule pin drift and
+unresolvable author or committer identity. A child-only commit may report
+`pin-drift`; it never moves the root pin.
+
+Before creating commit objects, DevKit acquires `.devkit/sync/operation.lock`
+and revalidates metadata, HEADs, branches, mappings, pins and staged tree IDs;
+any concurrent change exits `4` with no files changed. It then runs setup
+without real-folder migration (`-NoToolMigration`), inventory verification and
+ordinary validation. If those change tracked files in any workspace repository,
+commit stops before creating commits and asks the user to stage or revert them.
+Commit objects are created with `git commit-tree`; client-side commit hooks,
+signing hooks and project binaries are never executed. Ref updates use
+expected-old checks in configured-child, product, private order, then each
+affected index and worktree is synchronized to the new commit.
+
+A successful commit appends a schema 1 metadata checkpoint with
+`operation=commit`, empty `scope` and `target`, and a `commits` array of `id`,
+`previous` and `head` entries, then reruns inventory verification and
+validation, verifies the expected state, and prints the old and new HEADs, the
+metadata commit and the state. If a failure occurs after a ref update, DevKit
+reverses updated refs with expected-new checks, restores saved indexes and
+tracked worktree content, reverts newly written metadata with compare-and-swap
+and exits `4` with the exact partial state. An incomplete rollback names each
+repository, whether its ref, index and content were restored, the metadata
+state and retained index backups under
+`.devkit/backups/sync-commit-<id>/`. Successful or completely rolled-back
+operations remove transient commit backups.
+
+Missing approval exits `3`. Unsafe state, invalid, incomplete or unavailable
+target, failed setup or validation, concurrent change under the lock, commit
+refusal and rollback exit `4`. Other usage and config errors exit `1`.
 
 ## `skills`
 
@@ -699,10 +758,11 @@ command.
 `validate` always uses `2` for a validation failure. Commands that require
 Git exit `5` when Git is not installed (missing runtime dependency). A missing
 approval or preservation gate exits `3` (`report send`, private
-`prune`/`restore`, non-paired `sync adopt` and scoped sync
-`reset`/`uncommit`), and a safety or policy refusal exits `4` (private-data
-rules, tracked-path and `-Force` guards, mandatory-skill removal and unsafe sync
-adoption or reset/uncommit states). Usage, config and environment errors remain
+`prune`/`restore`, non-paired `sync adopt`, scoped sync
+`reset`/`uncommit` and `sync commit`), and a safety or policy refusal exits `4`
+(private-data rules, tracked-path and `-Force` guards, mandatory-skill removal,
+unsafe sync adoption states and unsafe or failed sync
+reset/uncommit/commit states). Usage, config and environment errors remain
 `1`. The Git gateway passes through the Git exit code for any other result.
 
 ## Typical workflow

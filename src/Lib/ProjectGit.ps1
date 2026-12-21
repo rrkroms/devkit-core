@@ -186,6 +186,8 @@ function Invoke-DevKitScopedGit {
         [Parameter(Mandatory = $true)][string]$RepositoryPath,
         [Parameter(Mandatory = $true)][string[]]$Arguments,
         [AllowEmptyString()][string]$IndexFile = '',
+        [AllowEmptyString()][string]$ObjectDirectory = '',
+        [AllowEmptyCollection()][string[]]$AlternateObjectDirectories = @(),
         [switch]$UseConfiguredAutoCrLf
     )
 
@@ -276,6 +278,12 @@ function Invoke-DevKitScopedGit {
         [System.Environment]::SetEnvironmentVariable('GIT_PAGER', '')
         if (-not [string]::IsNullOrWhiteSpace($IndexFile)) {
             [System.Environment]::SetEnvironmentVariable('GIT_INDEX_FILE', $IndexFile)
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ObjectDirectory)) {
+            [System.Environment]::SetEnvironmentVariable('GIT_OBJECT_DIRECTORY', $ObjectDirectory)
+        }
+        if ($null -ne $AlternateObjectDirectories -and $AlternateObjectDirectories.Count -gt 0) {
+            [System.Environment]::SetEnvironmentVariable('GIT_ALTERNATE_OBJECT_DIRECTORIES', ($AlternateObjectDirectories -join [System.IO.Path]::PathSeparator))
         }
 
         $Previous = $ErrorActionPreference

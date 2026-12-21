@@ -226,11 +226,20 @@ function New-DevKitSyncMetadataCommit {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]$Workspace,
-        [ValidateSet('adopt', 'reset', 'uncommit')][string]$Operation = 'adopt',
+        [ValidateSet('adopt', 'reset', 'uncommit', 'commit')][string]$Operation = 'adopt',
         [AllowEmptyString()][string]$Scope = '',
-        [AllowEmptyString()][string]$Target = ''
+        [AllowEmptyString()][string]$Target = '',
+        [object[]]$Commits = @(),
+        [hashtable]$Tracking = $null
     )
 
+    if ($null -ne $Tracking) {
+        $Tracking.Commit = ''
+        $Tracking.RefUpdated = $false
+        $Tracking.Reverted = $false
+        $Tracking.RevertFailed = $false
+        $Tracking.RevertError = ''
+    }
     $ProjectRoot = $Workspace.ProjectRoot
     $RepositoryPath = Join-Path $ProjectRoot '.devkit'
     $PreviousRef = ''
@@ -238,34 +247,44 @@ function New-DevKitSyncMetadataCommit {
     if ($RefResult.ExitCode -eq 0) {
         $PreviousRef = ([string]$RefResult.Output | Select-Object -Last 1).Trim()
     }
-    $Checkpoint = [pscustomobject][ordered]@{
+    $Fields = [ordered]@{
         schema       = 1
         operation    = $Operation
         scope        = $Scope
         target       = $Target
-        adoptedAt    = (Get-Date).ToUniversalTime().ToString('o')
-        parent       = $PreviousRef
-        product      = [pscustomobject]@{
-            branch = [string]$Workspace.Product.branch
-            head   = [string]$Workspace.Product.head
-        }
-        repositories = @($Workspace.Repositories | ForEach-Object {
-            [pscustomobject]@{
-                id     = [string]$_.id
-                branch = [string]$_.branch
-                head   = [string]$_.head
-                pin    = [string]$_.pin
+    }
+    if ($Operation -eq 'commit') {
+        $Fields.commits = @($Commits | ForEach-Object {
+            [pscustomobject][ordered]@{
+                id       = [string]$_.id
+                previous = [string]$_.previous
+                head     = [string]$_.head
             }
         })
-        devkit      = [pscustomobject]@{
-            branch = [string]$Workspace.DevKit.branch
-            head   = [string]$Workspace.DevKit.head
-        }
-        inventory   = [pscustomobject]@{
-            path   = '.devkit/private/manifest.json'
-            sha256 = [string]$Workspace.InventoryHash
-        }
     }
+    $Fields.adoptedAt = (Get-Date).ToUniversalTime().ToString('o')
+    $Fields.parent = $PreviousRef
+    $Fields.product = [pscustomobject]@{
+        branch = [string]$Workspace.Product.branch
+        head   = [string]$Workspace.Product.head
+    }
+    $Fields.repositories = @($Workspace.Repositories | ForEach-Object {
+        [pscustomobject]@{
+            id     = [string]$_.id
+            branch = [string]$_.branch
+            head   = [string]$_.head
+            pin    = [string]$_.pin
+        }
+    })
+    $Fields.devkit = [pscustomobject]@{
+        branch = [string]$Workspace.DevKit.branch
+        head   = [string]$Workspace.DevKit.head
+    }
+    $Fields.inventory = [pscustomobject]@{
+        path   = '.devkit/private/manifest.json'
+        sha256 = [string]$Workspace.InventoryHash
+    }
+    $Checkpoint = [pscustomobject]$Fields
 
     $StageRoot = Join-Path $RepositoryPath 'sync'
     $StageToken = [guid]::NewGuid().ToString('N')
@@ -320,12 +339,18 @@ function New-DevKitSyncMetadataCommit {
             throw "Could not create sync metadata commit. $($CommitResult.Output -join ' ')"
         }
         $Commit = ([string]$CommitResult.Output | Select-Object -Last 1).Trim()
+        if ($null -ne $Tracking) {
+            $Tracking.Commit = $Commit
+        }
         $ExpectedRef = if ([string]::IsNullOrWhiteSpace($PreviousRef)) { '0000000000000000000000000000000000000000' } else { $PreviousRef }
         $UpdateResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('update-ref', 'refs/devkit-sync/state', $Commit, $ExpectedRef)
         if ($UpdateResult.ExitCode -ne 0) {
             throw "Could not update sync metadata ref without replacing a concurrent checkpoint. $($UpdateResult.Output -join ' ')"
         }
         $RefUpdated = $true
+        if ($null -ne $Tracking) {
+            $Tracking.RefUpdated = $true
+        }
         $Actual = Get-DevKitSyncCheckpoint -ProjectRoot $ProjectRoot -Commit $Commit
         if ($null -eq $Actual) {
             throw 'Sync metadata checkpoint could not be read after update.'
@@ -345,6 +370,13 @@ function New-DevKitSyncMetadataCommit {
             }
             if ($Revert.ExitCode -ne 0) {
                 $RevertFailure = ($Revert.Output -join ' ')
+                if ($null -ne $Tracking) {
+                    $Tracking.RevertFailed = $true
+                    $Tracking.RevertError = $RevertFailure
+                }
+            }
+            elseif ($null -ne $Tracking) {
+                $Tracking.Reverted = $true
             }
         }
         if (-not [string]::IsNullOrWhiteSpace($RevertFailure)) {
@@ -370,12 +402,32 @@ function Invoke-DevKitSync {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit')][string]$SyncAction,
+        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit')][string]$SyncAction,
         [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')][string]$Scope = '',
         [string]$To = '',
         [switch]$PreserveLocal,
+        [AllowEmptyString()][string]$Message = '',
         [switch]$Approve
     )
+
+    if ($SyncAction -eq 'commit') {
+        if (-not [string]::IsNullOrWhiteSpace($Scope)) {
+            throw 'Commit does not accept -Scope; stage tracked changes to select affected repositories.'
+        }
+        if ($PreserveLocal) {
+            throw 'Commit does not accept -PreserveLocal; it creates no snapshot and does not reset worktrees.'
+        }
+        if ([string]::IsNullOrWhiteSpace($Message)) {
+            throw 'Pass -Message with a non-empty commit message for commit.'
+        }
+        $Plan = Get-DevKitSyncCommitPlan -ProjectRoot $ProjectRoot -Message $Message
+        if (-not $Approve) {
+            Show-DevKitSyncCommitPlan -Plan $Plan
+            throw (New-DevKitExitException -ExitCode 3 -Message 'Commit requires -Approve. Review the plan and rerun with -Approve.')
+        }
+        Invoke-DevKitSyncCommit -Plan $Plan
+        return
+    }
 
     if ($SyncAction -in @('reset', 'uncommit')) {
         if ([string]::IsNullOrWhiteSpace($Scope)) {

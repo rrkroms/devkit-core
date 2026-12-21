@@ -132,6 +132,25 @@
   failed steps when rollback is incomplete. Added `Sync` tests for gates and
   plans, both scopes, workspace checkpoints, submodule pins, snapshot links,
   refusals, rollback and concurrency.
+- Added approved selective `devkit sync -SyncAction commit -Message <message>`
+  with staged-only repository selection, a shared message and `-Approve`. The
+  read-only plan prints affected repositories, branches, HEADs, staged tree ids,
+  metadata intent and expected state; missing approval exits `3`. Product,
+  child-only, private and coordinated product-plus-private commits use
+  `git commit-tree` without executing hooks or signing programs, keep the
+  message out of metadata and never move submodule pins. Preflight refuses
+  missing or empty staged changes, unstaged affected changes, staged child
+  gitlinks, missing checkpoints, in-progress operations, detached or unresolved
+  branches, duplicate IDs, existing pin drift and unresolved Git identity. A
+  lock revalidates metadata, HEADs, branches, mappings, pins and staged trees;
+  setup without tool migration, inventory verification and validation run
+  before commit creation. Metadata records `operation=commit`, empty `scope`
+  and `target`, and a `commits` array. Ref updates use expected-old checks in
+  child, product, private order; failures restore refs, saved indexes, tracked
+  content and metadata with compare-and-swap, retain index backups under
+  `.devkit/backups/sync-commit-<id>/` when incomplete and report exact partial
+  state. Added `-NoToolMigration` to `devkit setup` to skip real tool-folder
+  migration without refusing and leave real folders untouched.
 
 ## 0.3.0
 

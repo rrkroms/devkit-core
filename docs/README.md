@@ -35,10 +35,11 @@ commit or release:
 ```
 
 The suite covers plain folders, Git repositories, multi-repository workspaces,
-superprojects, private data, workspace sync status, adoption and approved scoped
-reset/uncommit, submodule pin drift, force replacement, backups, invalid input,
-the project DevKit repository, the scoped Git gateway, policy denials, sanitized
-reports, skill installation, portable update and the package build. It creates
-its fixtures under the system temporary directory and removes them afterwards.
+superprojects, private data, workspace sync status, adoption, approved scoped
+reset/uncommit and selective coordinated commits, submodule pin drift, force
+replacement, backups, invalid input, the project DevKit repository, the scoped
+Git gateway, policy denials, sanitized reports, skill installation, portable
+update and the package build. It creates its fixtures under the system
+temporary directory and removes them afterwards.
 Use `-KeepTestWorkspace` to inspect the fixtures. See `tests/README.md` for the
 suite table.

@@ -37,6 +37,8 @@ param(
 
     [switch]$SkipValidate,
 
+    [switch]$NoToolMigration,
+
     [string]$GitArgumentsJson,
 
     [switch]$Approve,
@@ -52,13 +54,16 @@ param(
     [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')]
     [string]$InventoryTracking = 'devkit-ignored',
 
-    [ValidateSet('status', 'adopt', 'reset', 'uncommit')]
+    [ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit')]
     [string]$SyncAction = 'status',
 
     [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')]
     [string]$Scope = '',
 
     [string]$To = '',
+
+    [AllowEmptyString()]
+    [string]$Message = '',
 
     [switch]$PreserveLocal,
 
@@ -115,7 +120,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit private  -Path <project> -PrivateAction <action> [options]'
     Write-Host '  devkit inventory -Path <project> [-InventoryAction scan|list|status|verify|register] [-InventoryPath <path> [-InventoryTracking <class>]]'
-    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt|reset|uncommit] [options]'
+    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt|reset|uncommit|commit] [options]'
     Write-Host '  devkit skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
     Write-Host '  devkit update   -Path <project> [-Force]'
     Write-Host '  devkit report   -Path <project> [-ReportAction write|send|list] [options]'
@@ -140,6 +145,7 @@ function Show-DevKitHelp {
     Write-Host '  -Force                     Replace existing non-link paths after backup'
     Write-Host '  -DryRun                    Print the plan without changing files'
     Write-Host '  -SkipValidate              Do not run validation after setup'
+    Write-Host '  -NoToolMigration           Skip real tool-folder migration without refusing'
     Write-Host ''
     Write-Host 'Git gateway:'
     Write-Host '  -GitArgumentsJson <json>   JSON array of Git arguments, for example ''["status"]'''
@@ -164,11 +170,13 @@ function Show-DevKitHelp {
     Write-Host '  scan updates .devkit/private/manifest.json; it does not commit.'
     Write-Host ''
     Write-Host 'Workspace sync:'
-    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit'
+    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit | commit'
     Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit)'
     Write-Host '  -To <commit>               Full 40-character commit id or workspace checkpoint id'
+    Write-Host '  -Message <message>         Required non-empty commit message for commit (never stored)'
     Write-Host '  -PreserveLocal             Snapshot local overlays, config, audit and mount links'
-    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit after review'
+    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit/commit after review'
+    Write-Host '  Commit selects staged changes only, uses the shared message and moves no pin.'
     Write-Host '  Reset runs setup and validation; uncommit leaves staged changes. No remote or pin moves.'
     Write-Host ''
     Write-Host 'Skills:'
@@ -269,10 +277,11 @@ try {
         }
         'setup' {
             $SetupArguments = @{
-                Path          = $Path
-                Force         = $Force
-                DryRun        = $DryRun
-                SkipValidate  = $SkipValidate
+                Path            = $Path
+                Force           = $Force
+                DryRun          = $DryRun
+                SkipValidate    = $SkipValidate
+                NoToolMigration = $NoToolMigration
             }
             if ($Config) {
                 $SetupArguments.ConfigPath = $Config
@@ -449,6 +458,7 @@ try {
             $SyncArguments = @{
                 ProjectRoot   = $ProjectRoot
                 SyncAction   = $SyncAction
+                Message       = $Message
                 PreserveLocal = $PreserveLocal
                 Approve       = $Approve
             }

@@ -9,7 +9,8 @@ function Invoke-DevKitSetup {
         [switch]$Force,
         [switch]$DryRun,
         [switch]$SkipValidate,
-        [switch]$SkipToolMigration
+        [switch]$SkipToolMigration,
+        [switch]$NoToolMigration
     )
 
     $ProjectRoot = Get-DevKitProjectRoot -Path $Path
@@ -30,10 +31,12 @@ function Invoke-DevKitSetup {
     $ToolRegistry = Read-DevKitToolRegistry -EngineRoot $EngineRoot
     $Tools = @(Get-DevKitResolvedTools -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config -Registry $ToolRegistry)
     $RealToolRoots = @(Get-DevKitRealToolRootTools -Tools $Tools)
-    foreach ($Tool in $RealToolRoots) {
-        Assert-DevKitPathNotTracked -Path $Tool.RootPath
+    if (-not $NoToolMigration) {
+        foreach ($Tool in $RealToolRoots) {
+            Assert-DevKitPathNotTracked -Path $Tool.RootPath
+        }
     }
-    if ($SkipToolMigration -and $RealToolRoots.Count -gt 0) {
+    if ($SkipToolMigration -and -not $NoToolMigration -and $RealToolRoots.Count -gt 0) {
         $RootList = (@($RealToolRoots | ForEach-Object { $_.RootPath }) -join ', ')
         throw (New-DevKitExitException -ExitCode 4 -Message "Real tool directories require explicit owner migration and are not migrated during reset: $RootList. No files were changed.")
     }
@@ -54,7 +57,12 @@ function Invoke-DevKitSetup {
             Write-Host ("  Tool:      {0} enabled={1} root={2}" -f $Tool.id, $Tool.Enabled, $Tool.rootLink)
         }
         foreach ($Tool in $RealToolRoots) {
-            Write-Host "  Migration required: $($Tool.RootPath) -> .devkit/profile/tools/$($Tool.id) (use -Force)"
+            if ($NoToolMigration) {
+                Write-Host "  Migration skipped: $($Tool.RootPath) -> .devkit/profile/tools/$($Tool.id)"
+            }
+            else {
+                Write-Host "  Migration required: $($Tool.RootPath) -> .devkit/profile/tools/$($Tool.id) (use -Force)"
+            }
         }
         Write-Host "  DevKit Git:$ProjectGitRoot (mode: $($GitSettings.Mode), initialized: $ProjectGitExists)"
         Write-Host "  Generated: $(Join-Path $ProjectRoot '.devkit/generated')"
@@ -64,14 +72,20 @@ function Invoke-DevKitSetup {
         return
     }
 
-    if ($RealToolRoots.Count -gt 0 -and -not $Force) {
+    if ($RealToolRoots.Count -gt 0 -and -not $Force -and -not $NoToolMigration) {
         $RootList = (@($RealToolRoots | ForEach-Object { $_.RootPath }) -join ', ')
         throw (New-DevKitExitException -ExitCode 4 -Message "Migration is required for real tool directories: $RootList. Run devkit setup -Path '$ProjectRoot' -Force. No files were changed.")
     }
-    foreach ($Tool in $RealToolRoots) {
-        if (Test-Path -LiteralPath $Tool.OverlayPath) {
-            throw (New-DevKitExitException -ExitCode 4 -Message "Tool overlay destination already exists: '$($Tool.OverlayPath)'. Refusing to merge or overwrite it. The real tool directory was not changed.")
+    if (-not $NoToolMigration) {
+        foreach ($Tool in $RealToolRoots) {
+            if (Test-Path -LiteralPath $Tool.OverlayPath) {
+                throw (New-DevKitExitException -ExitCode 4 -Message "Tool overlay destination already exists: '$($Tool.OverlayPath)'. Refusing to merge or overwrite it. The real tool directory was not changed.")
+            }
         }
+    }
+    $RealToolIds = @{}
+    foreach ($Tool in $RealToolRoots) {
+        $RealToolIds[[string]$Tool.id] = $true
     }
 
     $SkillSummary = Install-DevKitMandatorySkills -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot
@@ -92,7 +106,7 @@ function Invoke-DevKitSetup {
         }
         $GeneratedSecrets = New-DevKitGeneratedSecrets -ProjectRoot $ProjectRoot -Config $Config
 
-        if (-not $SkipToolMigration) {
+        if (-not $SkipToolMigration -and -not $NoToolMigration) {
             foreach ($Tool in $RealToolRoots) {
                 $MigrationStates += Start-DevKitToolMigration -Tool $Tool -ProjectRoot $ProjectRoot -Tools $Tools
             }
@@ -109,6 +123,10 @@ function Invoke-DevKitSetup {
             $LinkResults += Set-DevKitLink -LinkPath (Join-Path $ProjectRoot 'WORKSPACE_CONTEXT.md') -TargetPath $GeneratedContext -Kind File -AllowCopy -Force:$Force
         }
         foreach ($Tool in $GeneratedTools) {
+            if ($NoToolMigration -and $RealToolIds.ContainsKey([string]$Tool.id)) {
+                Write-Host "Skipped real tool-folder migration: $($Tool.RootPath)" -ForegroundColor Yellow
+                continue
+            }
             $Migration = $MigrationStates | Where-Object { $_.Tool.id -eq $Tool.id } | Select-Object -First 1
             if ($null -ne $Migration) {
                 $LinkResults += Complete-DevKitToolMigration `
@@ -350,7 +368,8 @@ function Invoke-DevKitSetup {
         Write-Host '  Git state:    uncommitted changes; review with devkit-git.ps1 status' -ForegroundColor Yellow
     }
 
-    if (-not $SkipValidate) {
+    $SkipAutomaticValidation = $NoToolMigration -and $RealToolRoots.Count -gt 0
+    if (-not $SkipValidate -and -not $SkipAutomaticValidation) {
         Invoke-DevKitValidation -Path $ProjectRoot -ConfigPath $ConfigPath
     }
 }

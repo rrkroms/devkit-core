@@ -7,7 +7,8 @@ function Invoke-DevKitInventory {
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
         [Parameter(Mandatory = $true)][ValidateSet('scan', 'list', 'status', 'verify', 'register')][string]$InventoryAction,
         [string]$InventoryPath,
-        [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')][string]$InventoryTracking = 'devkit-ignored'
+        [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')][string]$InventoryTracking = 'devkit-ignored',
+        [switch]$AllowPinDrift
     )
 
     switch ($InventoryAction) {
@@ -64,7 +65,7 @@ function Invoke-DevKitInventory {
             if (-not $Lifecycle.Ok) {
                 throw (New-DevKitExitException -ExitCode 2 -Message "$($Lifecycle.Failed) collected private data entries failed verification.")
             }
-            $Results = @(Get-DevKitInventoryComparison -ProjectRoot $ProjectRoot)
+            $Results = @(Get-DevKitInventoryComparison -ProjectRoot $ProjectRoot -AllowPinDrift:$AllowPinDrift)
             if ($Results.Count -gt 0) {
                 foreach ($Result in $Results) {
                     Write-Host ("  FAIL {0}  {1}  {2}" -f $Result.State, $Result.Path, $Result.Detail)

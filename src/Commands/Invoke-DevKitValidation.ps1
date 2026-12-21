@@ -422,7 +422,8 @@ function Invoke-DevKitValidation {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$Path,
-        [string]$ConfigPath
+        [string]$ConfigPath,
+        [switch]$AllowPinDrift
     )
 
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
@@ -523,7 +524,8 @@ function Invoke-DevKitValidation {
             -Repository $Repository `
             -WorkspaceRoot $WorkspaceRoot `
             -ProjectRoot $ProjectRoot `
-            -EngineRoot $EngineRoot
+            -EngineRoot $EngineRoot `
+            -AllowPinDrift:$AllowPinDrift
         $RepositoryPaths += $RepositoryInfo.Path
 
         $ProfileSource = Get-DevKitRepositoryProfileSource -Repository $Repository -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot

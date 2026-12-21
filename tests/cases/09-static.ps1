@@ -9,6 +9,9 @@
     Write-Check -Condition ($SourceHelp.Output.Contains('<runtime>\devkit-git.ps1')) -Message 'source help locates the runtime gateway'
     Write-Check -Condition ($SourceHelp.Output -match '(?m)^\s*devkit inventory\s+-Path') -Message 'source help shows the inventory command'
     Write-Check -Condition ($SourceHelp.Output -match 'register') -Message 'source help shows inventory registration'
+    Write-Check -Condition ($SourceHelp.Output.Contains('status|adopt|reset|uncommit|commit')) -Message 'source help shows the sync commit action'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-Message <message>')) -Message 'source help shows the sync commit message'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-NoToolMigration')) -Message 'source help shows the setup migration skip'
 
     $SourceGatewayHelp = Invoke-DevKitScript -ScriptPath (Join-Path $DevKitRoot 'devkit-git.ps1') -Arguments @('--devkit-help')
     Write-Check -Condition ($SourceGatewayHelp.ExitCode -eq 0) -Message 'source gateway help exits 0'
@@ -53,6 +56,9 @@
     Write-Check -Condition ($DocText.Contains('.devkit/private/manifest.json')) -Message 'docs locate the unified inventory manifest'
     Write-Check -Condition ($DocText.Contains('unclassified')) -Message 'docs explain unclassified inventory entries'
     Write-Check -Condition ($DocText.Contains('Always-loaded context')) -Message 'docs explain the always-loaded context boundary'
+    Write-Check -Condition ($DocText.Contains('devkit sync -SyncAction commit')) -Message 'docs document selective sync commit'
+    Write-Check -Condition ($DocText.Contains('-NoToolMigration')) -Message 'docs document the setup migration skip'
+    Write-Check -Condition ($DocText.Contains('.devkit/backups/sync-commit-<id>/')) -Message 'docs document retained commit rollback backups'
 
     $SourceToolRegistryPath = Join-Path $DevKitRoot 'templates/tools.json'
     Assert-Path -Path $SourceToolRegistryPath -Label 'source tool registry'
@@ -129,6 +135,8 @@
     Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction adopt -Approve')) -Message 'agent templates require sync adoption approval'
     Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction reset -Scope')) -Message 'agent templates use the literal scoped sync reset command'
     Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction uncommit -Scope')) -Message 'agent templates use the literal scoped sync uncommit command'
+    Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction commit -Message')) -Message 'agent templates use the literal sync commit command'
+    Write-Check -Condition ($AgentText.Contains('product-owner')) -Message 'agent templates keep coordinated commits with the product owner'
     Write-Check -Condition ($AgentText.Contains('-PreserveLocal')) -Message 'agent templates require local preservation for scoped sync actions'
     Write-Check -Condition ($AgentText.Contains('pin-drift')) -Message 'agent templates detect submodule pin drift'
     Write-Check -Condition (-not ($AgentText -match '`devkit skills (list|add|remove|status)`')) -Message 'agent templates do not use skills shorthand'

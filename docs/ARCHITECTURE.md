@@ -133,6 +133,8 @@ edits the config first.
    refuse an enabled unknown tool ID. A real enabled tool root requires an
    explicit `-Force` migration into `.devkit/profile/tools/<id>/`; without it,
    setup stops before any change and prints the migration command.
+   `-NoToolMigration` skips that refusal and leaves real tool folders
+   untouched.
 3. Install every `mandatory` skill from the engine catalogue.
 4. Ensure `.devkit` is a valid Git repository and restore its `.gitignore`.
 5. Create the workspace root when configured.
@@ -170,7 +172,8 @@ edits the config first.
 17. Write `.devkit/state.json` with the config hash.
 18. Refresh the unified private-data inventory in
     `.devkit/private/manifest.json`.
-19. Run validation unless `-SkipValidate` is set.
+19. Run validation unless `-SkipValidate` is set or `-NoToolMigration` left real
+    tool roots in place.
 
 Generated directories are rebuilt on every `setup`. Links and regular files that
 already match are left unchanged. Installed skill content is reproducible;
@@ -254,11 +257,40 @@ written metadata with compare-and-swap, retains the backup and exits `4`.
 Incomplete rollback names each affected repository and failed step. Metadata
 commits remain append-only under `refs/devkit-sync/state`.
 
-Status and adoption write only approved private metadata. Approved scoped
-reset/uncommit move only the named branch refs and worktrees after explicit
-scope, target, approval and local snapshot. Sync never contacts remotes, moves
-submodule pins implicitly, creates working-branch commits, merges, cherry-picks,
-rebases or rewrites history.
+For approved `commit`, step 5 instead requires a non-empty `-Message` and
+`-Approve`, with no `-Scope`, `-PreserveLocal`, snapshot or worktree reset.
+Selection is by staged tracked changes only: product, configured child,
+private, or coordinated product plus private, all using the shared message and
+never moving a pin. The read-only plan lists action, message, affected IDs,
+branches, current HEADs, staged tree IDs, metadata intent and expected state;
+missing approval exits `3`. Preflight refuses no staged changes, unstaged
+tracked changes in affected repositories, empty staged trees, staged child
+gitlinks, missing checkpoint, in-progress operations, detached or unresolved
+branches, duplicate IDs, existing pin drift and unresolved author or committer
+identity. The operation lock revalidates metadata, HEADs, branches, mappings,
+pins and staged tree IDs; concurrent change exits `4` with no files changed.
+Setup without real-folder migration, inventory verification and ordinary
+validation run before any commit object is created; if they change tracked
+files, commit stops and asks the user to stage or revert them. Trees and commit
+objects come from `git commit-tree` with hooks and signing disabled, and the
+message is never stored. Ref updates use expected-old checks in configured-child,
+product, private order, each affected index and worktree is synchronized, and a
+schema 1 checkpoint with `operation=commit`, empty `scope` and `target`, and a
+`commits` array is appended. Post-commit inventory verification and validation
+allow pin drift so a child-only commit can report `pin-drift`; expected state
+is `pin-drift`, `dirty` for unaffected dirty repositories, or `paired`. Failure
+after a ref update reverses updated refs with expected-new checks, restores
+saved indexes and tracked worktree content, reverts new metadata with
+compare-and-swap and exits `4`. Complete rollback removes transient backups;
+incomplete rollback names each repository's ref, index and content state,
+metadata state and retained index backups under
+`.devkit/backups/sync-commit-<id>/`.
+
+Status, adoption and approved commits write only approved private metadata and
+the selected branch refs of an approved commit. Approved scoped reset/uncommit
+move only the named branch refs after local preservation. Sync never contacts
+remotes, moves submodule pins implicitly, merges, cherry-picks, rebases or
+rewrites history.
 
 ## Generated layer
 
@@ -295,7 +327,7 @@ rebases or rewrites history.
 │       └── skills -> ../../skills
 ├── engine/                 # ignored portable engine
 ├── mounts/                 # ignored dataset mount points
-├── sync/                   # ignored temporary checkpoint staging
+├── sync/                   # ignored temporary checkpoint and commit staging
 ├── reports/                # *.md tracked; git.log ignored
 ├── state.json              # ignored
 └── config.local.json       # ignored
@@ -374,7 +406,8 @@ Engine templates provide two primary roles:
 Both DevKit agents are configured as primary agents. `project-devkit` applies
 the configured `git.mode` to `devkit update` and `devkit skills`; `-Approve`
 stays scoped to `private`, non-paired sync adoption, approved scoped sync
-reset/uncommit, `report send remote` and the Git gateway.
+reset/uncommit, `report send remote` and the Git gateway. Coordinated sync
+commits are a product-owner workflow and are not delegated to `project-devkit`.
 
 `project-devkit` keeps only identity, permissions, boundaries and the task
 router in its always-loaded prompt. Git, private-data, inventory, sync, report
@@ -502,10 +535,13 @@ without running `setup`.
 - The engine refuses to replace tracked or non-link paths without `-Force`.
 - The engine refuses to remove non-link paths with the link remover.
 - The engine does not move submodule pins implicitly. Approved sync reset and
-  uncommit move only explicitly scoped branch refs after local preservation and
-  rollback protection; they never contact remotes or rewrite history.
-- Status and adoption read product and child state and write only the approved
-  private `refs/devkit-sync/state` metadata history.
+  uncommit move only explicitly scoped branch refs after local preservation;
+  approved sync commit moves only staged affected branch refs after lock
+  revalidation. They include rollback protection, never contact remotes and
+  never rewrite history.
+- Status, adoption and approved commits read product and child state and write
+  only the approved private `refs/devkit-sync/state` metadata history plus the
+  selected branch refs of an approved commit.
 - The engine never operates on a product repository through the DevKit Git
   gateway; its only Git scope is `<project>/.devkit`.
 - The engine does not push, pull, fetch, rewrite history or change credentials
@@ -513,7 +549,8 @@ without running `setup`.
 - The engine creates sanitized reports locally; it never uploads or pastes a
   report without a separate user decision.
 - The engine never auto-commits a skill lock or a command result. The user or
-  agent commits through the gateway.
+  agent commits through the gateway, or runs an approved selective sync commit
+  after reviewing the read-only plan.
 
 ## Exit codes
 
@@ -530,13 +567,13 @@ without running `setup`.
 `validate` always uses `2` for a validation failure. Commands that require
 Git exit `5` when Git is not installed (missing runtime dependency). A command
 that needs approval or preservation exits `3`; private `prune` and `restore`,
-non-paired `sync adopt`, scoped sync `reset`/`uncommit`, `report send` and the
-Git gateway use this code. A safety or policy refusal exits `4`; this includes
-private-data source and destination rules, tracked-path guards, `-Force`
-replacement guards, mandatory-skill removal, unsafe sync adoption states and
-unsafe or failed sync reset/uncommit states. Usage, config and environment
-errors remain `1`. The Git gateway passes through the Git exit code for any
-other result.
+non-paired `sync adopt`, scoped sync `reset`/`uncommit`, `sync commit`,
+`report send` and the Git gateway use this code. A safety or policy refusal
+exits `4`; this includes private-data source and destination rules, tracked-path
+guards, `-Force` replacement guards, mandatory-skill removal, unsafe sync
+adoption states and unsafe or failed sync reset/uncommit/commit states. Usage,
+config and environment errors remain `1`. The Git gateway passes through the
+Git exit code for any other result.
 
 ## Extensibility
 
