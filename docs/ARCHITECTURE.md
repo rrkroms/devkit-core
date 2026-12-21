@@ -117,8 +117,10 @@ engine and config version when setup fails. Project state is not overwritten.
    their own registry `defaultEnabled` values.
 6. Copy the runtime payload and `runtime.json` into `.devkit/engine/` in portable
    mode.
-7. Create `.devkit` as a Git repository with `.gitignore`, local identity
-   fallbacks and an optional initial commit.
+7. Create `.devkit` as a Git repository with `.gitignore` and an optional
+   initial commit. DevKit never writes or inspects a Git identity; Git uses the
+   user's normal configuration and fails the commit with its own error when
+   none is configured.
 8. Add `/.devkit` to the parent repository's `.git/info/exclude` when the parent
    is a Git repository.
 

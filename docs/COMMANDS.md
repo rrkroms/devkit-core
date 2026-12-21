@@ -46,7 +46,9 @@ required because `.devkit` is a Git repository.
 - Records `maintainer.reportTarget` only when `-CoreRepository` is passed and
   points at a Git checkout.
 - Creates `.devkit` as a Git repository with `.gitignore`.
-- Sets local `user.name` and `user.email` only when the repository has none.
+- Never sets or reads `user.name`, `user.email` or any signing or GPG config in
+  any repository. Git uses your normal Git configuration; when no identity is
+  configured, Git fails the commit with its own error.
 - Creates the initial commit when `git.initialCommit` is `true` (default).
 - Adds `/.devkit` to the parent repository's `.git/info/exclude` when the parent
   is a Git repository.

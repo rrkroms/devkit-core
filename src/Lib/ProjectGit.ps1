@@ -405,15 +405,6 @@ function Initialize-DevKitProjectGitRepository {
 
     $IgnorePath = Set-DevKitProjectGitIgnore -RepositoryPath $RepositoryPath
 
-    $Name = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('config', '--local', '--get', 'user.name')
-    if ($Name.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace(($Name.Output -join ''))) {
-        $null = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('config', '--local', 'user.name', 'DevKit Agent')
-    }
-    $Email = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('config', '--local', '--get', 'user.email')
-    if ($Email.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace(($Email.Output -join ''))) {
-        $null = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -Arguments @('config', '--local', 'user.email', 'devkit@localhost')
-    }
-
     $Committed = $false
     $CommitId = ''
     if ($InitialCommit) {

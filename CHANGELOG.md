@@ -49,6 +49,11 @@
   missing approval (`report send` and private `prune`/`restore`) exits `3`;
   safety and policy refusals exit `4`; usage, config and environment errors
   remain `1`.
+- Stopped writing Git identities. DevKit never sets or inspects `user.name`,
+  `user.email` or any signing or GPG value in any repository config, global or
+  local. The previous local `DevKit Agent` fallback in the project `.devkit`
+  repository is removed; Git uses your normal Git configuration, and when no
+  identity is configured Git fails the commit with its own error.
 - Updated all documentation and examples for the runtime package, schema 2,
   engine modes, skills, private move-and-link and default reports.
 - Split the test suite into selectable `Static`, `Package`, `Core`, `Schema`,

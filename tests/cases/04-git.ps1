@@ -10,6 +10,10 @@
         '-WorkspaceKind', 'plain'
     )
     Write-Check -Condition ($GitInit.ExitCode -eq 0) -Message "git init succeeds: $($GitInit.Output)"
+    $GitIdentityName = Invoke-TestGit -RepositoryPath (Join-Path $GitProject '.devkit') -Arguments @('config', '--local', '--get', 'user.name')
+    Write-Check -Condition ($GitIdentityName.ExitCode -ne 0) -Message 'init writes no local user.name into the project DevKit repository'
+    $GitIdentityEmail = Invoke-TestGit -RepositoryPath (Join-Path $GitProject '.devkit') -Arguments @('config', '--local', '--get', 'user.email')
+    Write-Check -Condition ($GitIdentityEmail.ExitCode -ne 0) -Message 'init writes no local user.email into the project DevKit repository'
     $GitSetup = Invoke-DevKit -Arguments @('setup', '-Path', $GitProject)
     Write-Check -Condition ($GitSetup.ExitCode -eq 0) -Message "git setup succeeds: $($GitSetup.Output)"
     $GitValidate = Invoke-DevKit -Arguments @('validate', '-Path', $GitProject)
