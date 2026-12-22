@@ -310,10 +310,12 @@ exits `3` with no files changed.
   Stage only the intended tracked changes, commit or revert unrelated edits,
   and align child gitlinks through a separate owner decision.
 - `existing sync metadata checkpoint`, `existing submodule pin drift`,
-  `operation in progress`, `attached Git branches`, `ambiguous repository
-  identities` and `author and committer identity` are preflight refusals.
-  Adopt first, finish Git operations, reattach branches, fix duplicate IDs,
-  reconcile pins or configure Git identity, then retry.
+  `operation in progress`, `attached Git branches` and `ambiguous repository
+  identities` are preflight refusals. Adopt first, finish Git operations,
+  reattach branches and fix duplicate IDs, then retry. An unresolvable Git
+  identity is not a DevKit refusal; Git fails the commit object creation with
+  its own error, no commits are created, and configuring `user.name` and
+  `user.email` fixes it.
 - `Setup, inventory verification or validation changed tracked files` means
   setup or validation modified tracked inputs before any commit was created.
   Stage or revert those changes and rerun; no commits were created.

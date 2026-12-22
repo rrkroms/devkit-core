@@ -596,9 +596,10 @@ when an unaffected repository is dirty, and `paired` otherwise.
 an affected repository with unstaged tracked changes or a staged tree equal to
 its parent tree (empty commit), staged gitlink changes for configured children,
 missing checkpoint, merge/rebase/cherry-pick/revert in progress, detached or
-unresolved branches, duplicate repository IDs, existing submodule pin drift and
-unresolvable author or committer identity. A child-only commit may report
-`pin-drift`; it never moves the root pin.
+unresolved branches, duplicate repository IDs and existing submodule pin drift.
+DevKit does not inspect Git identity; when none is configured, Git fails the
+commit object creation with its own error and no commits are created. A
+child-only commit may report `pin-drift`; it never moves the root pin.
 
 Before creating commit objects, DevKit acquires `.devkit/sync/operation.lock`
 and revalidates metadata, HEADs, branches, mappings, pins and staged tree IDs;

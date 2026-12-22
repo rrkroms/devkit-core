@@ -126,20 +126,6 @@ function Get-DevKitSyncCommitRepositoryInfo {
     }
 }
 
-function Assert-DevKitSyncCommitIdentity {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]$Repository
-    )
-
-    foreach ($Name in @('GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT')) {
-        $Result = Invoke-DevKitScopedGit -RepositoryPath $Repository.path -Arguments @('var', $Name)
-        if ($Result.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace(($Result.Output -join ''))) {
-            throw (New-DevKitExitException -ExitCode 4 -Message "Commit requires a resolvable author and committer identity for repository '$($Repository.id)'. Configure user.name and user.email.")
-        }
-    }
-}
-
 function Get-DevKitSyncCommitOrderedRepositories {
     [CmdletBinding()]
     param(
@@ -236,9 +222,6 @@ function Get-DevKitSyncCommitPlan {
     if (@($Statuses | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.pin) -and [string]$_.head -ne [string]$_.pin }).Count -gt 0) {
         throw (New-DevKitExitException -ExitCode 4 -Message 'Commit found existing submodule pin drift. Reconcile it through an owner decision first.')
     }
-    if ($Workspace.DevKit.kind -eq 'git') {
-        Assert-DevKitSyncCommitIdentity -Repository $Workspace.DevKit
-    }
 
     $Affected = @()
     foreach ($Status in $Statuses) {
@@ -259,9 +242,6 @@ function Get-DevKitSyncCommitPlan {
         }
         if ($Info.hasUnstaged) {
             throw (New-DevKitExitException -ExitCode 4 -Message "Commit requires no unstaged tracked changes in affected repository '$($Info.id)'.")
-        }
-        if ($Status.role -ne 'devkit') {
-            Assert-DevKitSyncCommitIdentity -Repository $Status
         }
         $Affected += $Info
     }

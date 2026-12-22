@@ -52,8 +52,9 @@
 - Stopped writing Git identities. DevKit never sets or inspects `user.name`,
   `user.email` or any signing or GPG value in any repository config, global or
   local. The previous local `DevKit Agent` fallback in the project `.devkit`
-  repository is removed; Git uses your normal Git configuration, and when no
-  identity is configured Git fails the commit with its own error.
+  repository and the coordinated-commit identity pre-check are removed; Git
+  uses your normal Git configuration, and when no identity is configured Git
+  fails the commit with its own error and no commits are created.
 - Updated all documentation and examples for the runtime package, schema 2,
   engine modes, skills, private move-and-link and default reports.
 - Split the test suite into selectable `Static`, `Package`, `Core`, `Schema`,

@@ -596,8 +596,10 @@ Write-Check -Condition ($MissingCheckpointPlan.ExitCode -eq 4 -and $MissingCheck
 $IdentityFixture = New-SyncCommitFixture -Name 'sync-commit-identity'
 Set-SyncCommitProductChange -Fixture $IdentityFixture
 $null = Invoke-TestGit -RepositoryPath $IdentityFixture.Root -Arguments @('config', 'user.name', ' ')
-$IdentityPlan = Invoke-DevKit -Arguments @('sync', '-Path', $IdentityFixture.Root, '-SyncAction', 'commit', '-Message', 'Identity')
-Write-Check -Condition ($IdentityPlan.ExitCode -eq 4 -and $IdentityPlan.Output -match 'resolvable author and committer identity') -Message "commit refuses an unresolvable identity: $($IdentityPlan.Output)"
+$IdentityCommit = Invoke-DevKit -Arguments @('sync', '-Path', $IdentityFixture.Root, '-SyncAction', 'commit', '-Message', 'Identity', '-Approve')
+Write-Check -Condition ($IdentityCommit.ExitCode -eq 4 -and $IdentityCommit.Output -match 'Could not create the commit object') -Message "commit surfaces Git's identity error without preflight introspection: $($IdentityCommit.Output)"
+Write-Check -Condition ($IdentityCommit.Output -match 'No commits were created') -Message "unresolvable identity creates no commits: $($IdentityCommit.Output)"
+Write-Check -Condition ((Get-SyncCommitHead -RepositoryPath $IdentityFixture.Root) -eq $IdentityFixture.ProductHead) -Message 'unresolvable identity leaves the product branch unchanged'
 $PinFixture = New-SyncCommitSubmoduleFixture -Name 'sync-commit-existing-pin-drift'
 Write-DevKitTextFile -Path $PinFixture.ChildFile -Content ('child drift' + [Environment]::NewLine)
 $null = Invoke-TestGit -RepositoryPath $PinFixture.Child -Arguments @('add', 'child.txt')
