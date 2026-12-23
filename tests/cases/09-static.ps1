@@ -9,8 +9,11 @@
     Write-Check -Condition ($SourceHelp.Output.Contains('<runtime>\devkit-git.ps1')) -Message 'source help locates the runtime gateway'
     Write-Check -Condition ($SourceHelp.Output -match '(?m)^\s*devkit inventory\s+-Path') -Message 'source help shows the inventory command'
     Write-Check -Condition ($SourceHelp.Output -match 'register') -Message 'source help shows inventory registration'
-    Write-Check -Condition ($SourceHelp.Output.Contains('status|adopt|reset|uncommit|commit')) -Message 'source help shows the sync commit action'
+    Write-Check -Condition ($SourceHelp.Output.Contains('status|adopt|reset|uncommit|commit|branch')) -Message 'source help shows the sync branch action'
     Write-Check -Condition ($SourceHelp.Output.Contains('-Message <message>')) -Message 'source help shows the sync commit message'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-BranchAction')) -Message 'source help shows the sync branch action option'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-Name <branch>')) -Message 'source help shows the sync branch name option'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-From <commit>')) -Message 'source help shows the sync branch source option'
     Write-Check -Condition ($SourceHelp.Output.Contains('-NoToolMigration')) -Message 'source help shows the setup migration skip'
 
     $SourceGatewayHelp = Invoke-DevKitScript -ScriptPath (Join-Path $DevKitRoot 'devkit-git.ps1') -Arguments @('--devkit-help')
@@ -59,6 +62,8 @@
     Write-Check -Condition ($DocText.Contains('devkit sync -SyncAction commit')) -Message 'docs document selective sync commit'
     Write-Check -Condition ($DocText.Contains('-NoToolMigration')) -Message 'docs document the setup migration skip'
     Write-Check -Condition ($DocText.Contains('.devkit/backups/sync-commit-<id>/')) -Message 'docs document retained commit rollback backups'
+    Write-Check -Condition ($DocText.Contains('devkit sync -SyncAction branch')) -Message 'docs document sync branch actions'
+    Write-Check -Condition ($DocText.Contains('operation=branch')) -Message 'docs document branch metadata'
 
     $SourceToolRegistryPath = Join-Path $DevKitRoot 'templates/tools.json'
     Assert-Path -Path $SourceToolRegistryPath -Label 'source tool registry'
@@ -136,6 +141,7 @@
     Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction reset -Scope')) -Message 'agent templates use the literal scoped sync reset command'
     Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction uncommit -Scope')) -Message 'agent templates use the literal scoped sync uncommit command'
     Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction commit -Message')) -Message 'agent templates use the literal sync commit command'
+    Write-Check -Condition ($AgentText.Contains('devkit sync -SyncAction branch -BranchAction create|switch')) -Message 'agent templates use the literal sync branch command'
     Write-Check -Condition ($AgentText.Contains('product-owner')) -Message 'agent templates keep coordinated commits with the product owner'
     Write-Check -Condition ($AgentText.Contains('-PreserveLocal')) -Message 'agent templates require local preservation for scoped sync actions'
     Write-Check -Condition ($AgentText.Contains('pin-drift')) -Message 'agent templates detect submodule pin drift'

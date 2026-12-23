@@ -147,13 +147,23 @@ function Invoke-TestGit {
     )
 
     $Previous = $ErrorActionPreference
+    # Keep read-only harness Git calls from opportunistically rewriting fixture
+    # indexes; mandatory writes (add, commit, update-ref) are unaffected.
+    $PreviousOptionalLocks = [System.Environment]::GetEnvironmentVariable('GIT_OPTIONAL_LOCKS')
     try {
         $ErrorActionPreference = 'Continue'
+        [System.Environment]::SetEnvironmentVariable('GIT_OPTIONAL_LOCKS', '0')
         $Output = @(& git -C $RepositoryPath @Arguments 2>&1)
         $ExitCode = $LASTEXITCODE
     }
     finally {
         $ErrorActionPreference = $Previous
+        if ([string]::IsNullOrEmpty($PreviousOptionalLocks)) {
+            Remove-Item -LiteralPath 'Env:GIT_OPTIONAL_LOCKS' -ErrorAction SilentlyContinue
+        }
+        else {
+            [System.Environment]::SetEnvironmentVariable('GIT_OPTIONAL_LOCKS', $PreviousOptionalLocks)
+        }
     }
 
     $Lines = @()

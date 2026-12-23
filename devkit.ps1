@@ -54,7 +54,7 @@ param(
     [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')]
     [string]$InventoryTracking = 'devkit-ignored',
 
-    [ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit')]
+    [ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch')]
     [string]$SyncAction = 'status',
 
     [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')]
@@ -64,6 +64,15 @@ param(
 
     [AllowEmptyString()]
     [string]$Message = '',
+
+    [AllowEmptyString()][ValidateSet('', 'create', 'switch')]
+    [string]$BranchAction = '',
+
+    [AllowEmptyString()]
+    [string]$Name = '',
+
+    [AllowEmptyString()]
+    [string]$From = '',
 
     [switch]$PreserveLocal,
 
@@ -120,7 +129,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit private  -Path <project> -PrivateAction <action> [options]'
     Write-Host '  devkit inventory -Path <project> [-InventoryAction scan|list|status|verify|register] [-InventoryPath <path> [-InventoryTracking <class>]]'
-    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt|reset|uncommit|commit] [options]'
+    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt|reset|uncommit|commit|branch] [options]'
     Write-Host '  devkit skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
     Write-Host '  devkit update   -Path <project> [-Force]'
     Write-Host '  devkit report   -Path <project> [-ReportAction write|send|list] [options]'
@@ -170,14 +179,18 @@ function Show-DevKitHelp {
     Write-Host '  scan updates .devkit/private/manifest.json; it does not commit.'
     Write-Host ''
     Write-Host 'Workspace sync:'
-    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit | commit'
-    Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit)'
+    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit | commit | branch'
+    Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit/branch)'
     Write-Host '  -To <commit>               Full 40-character commit id or workspace checkpoint id'
     Write-Host '  -Message <message>         Required non-empty commit message for commit (never stored)'
+    Write-Host '  -BranchAction <action>     create | switch (required for branch)'
+    Write-Host '  -Name <branch>             Local branch name for branch (check-ref-format valid)'
+    Write-Host '  -From <commit>             Full 40-character local source commit for branch create'
     Write-Host '  -PreserveLocal             Snapshot local overlays, config, audit and mount links'
-    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit/commit after review'
+    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit/commit/branch after review'
     Write-Host '  Commit selects staged changes only, uses the shared message and moves no pin.'
     Write-Host '  Reset runs setup and validation; uncommit leaves staged changes. No remote or pin moves.'
+    Write-Host '  Branch creates or switches local branches without hooks, reset, force or remote contact.'
     Write-Host ''
     Write-Host 'Skills:'
     Write-Host '  -SkillAction <action>      list (default) | add | remove | status'
@@ -459,6 +472,9 @@ try {
                 ProjectRoot   = $ProjectRoot
                 SyncAction   = $SyncAction
                 Message       = $Message
+                BranchAction  = $BranchAction
+                Name          = $Name
+                From          = $From
                 PreserveLocal = $PreserveLocal
                 Approve       = $Approve
             }

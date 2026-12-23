@@ -209,8 +209,11 @@ validation failure exits with `2`.
 
 1. Resolve the product workspace, configured child repositories and independent
    `.devkit` repository without treating `.devkit` as a submodule.
-2. Read each branch and HEAD, staged and unstaged tracked diffs, real Git-dir
-   operation markers and root gitlink pins. Submodule discovery can report pin
+2. Read each branch and HEAD, staged and unstaged tracked state, real Git-dir
+   operation markers and root gitlink pins. Tracked state comes from
+   `git status --porcelain` rather than `git diff`, and scoped Git invocations
+   set `GIT_OPTIONAL_LOCKS=0`, so read operations never refresh or rewrite a
+   repository index. Submodule discovery can report pin
    drift without relaxing setup or validation rules.
 3. Read `refs/devkit-sync/state:checkpoint.json` and the recorded inventory
    digest. Compare the current inventory read-only and report any live
@@ -268,8 +271,9 @@ branches, current HEADs, staged tree IDs, metadata intent and expected state;
 missing approval exits `3`. Preflight refuses no staged changes, unstaged
 tracked changes in affected repositories, empty staged trees, staged child
 gitlinks, missing checkpoint, in-progress operations, detached or unresolved
-branches, duplicate IDs, existing pin drift and unresolved author or committer
-identity. The operation lock revalidates metadata, HEADs, branches, mappings,
+branches, duplicate IDs and existing pin drift. DevKit never inspects Git
+identity; when Git has no configured identity, commit object creation fails with
+Git's own error. The operation lock revalidates metadata, HEADs, branches, mappings,
 pins and staged tree IDs; concurrent change exits `4` with no files changed.
 Setup without real-folder migration, inventory verification and ordinary
 validation run before any commit object is created; if they change tracked
@@ -288,11 +292,36 @@ incomplete rollback names each repository's ref, index and content state,
 metadata state and retained index backups under
 `.devkit/backups/sync-commit-<id>/`.
 
-Status, adoption and approved commits write only approved private metadata and
-the selected branch refs of an approved commit. Approved scoped reset/uncommit
-move only the named branch refs after local preservation. Sync never contacts
-remotes, moves submodule pins implicitly, merges, cherry-picks, rebases or
-rewrites history.
+For approved `branch`, step 5 instead requires `-BranchAction` (`create` or
+`switch`), a `-Name` that does not start with `-` and passes
+`git check-ref-format --branch`, explicit `-Scope`, and no `-Message`, `-To` or
+`-PreserveLocal`. `create` accepts an optional full 40-character local `-From`
+commit id and rejects it on `switch`. The read-only plan lists action, scope,
+name, source, checkpoint, affected repositories, branch and HEAD transitions
+and metadata intent; missing approval exits `3`. Preflight refuses dirty
+tracked worktrees, in-progress operations, detached or unresolved HEADs,
+duplicate IDs, existing submodule pin drift, an existing branch for `create`, a
+missing branch for `switch` and invalid names. Workspace scope orders
+configured children, product, then private `.devkit`. An exclusive lock
+revalidates the plan, metadata, mappings and branch targets before mutation.
+
+`create` runs `git update-ref refs/heads/<name> <target> <zero>` with an
+expected zero old value, changes no current branch, index or worktree, writes
+no metadata and reports the unchanged state. `switch` sets HEAD with
+`git symbolic-ref HEAD refs/heads/<name>` and updates the index and worktree
+with `git read-tree --reset -u <name>` so no client-side hook or project binary
+executes. After all switches succeed it appends a schema 1 checkpoint with
+`operation=branch`, the scope and `target=<branch>` and reports the resulting
+state. On failure after mutation begins, created branches are removed or the
+previous symbolic ref and tree are restored in reverse order with expected-old
+checks, metadata stays unchanged and the exact partial state is reported.
+
+Status, adoption, approved commits and approved branch switches write only
+approved private metadata and the selected branch refs of an approved
+operation; branch create writes only the new local branch refs. Approved scoped
+reset/uncommit and branch switches move only the named branch refs after local
+preservation or preflight checks. Sync never contacts remotes, moves submodule
+pins implicitly, merges, cherry-picks, rebases or rewrites history.
 
 ## Generated layer
 
@@ -408,8 +437,9 @@ Engine templates provide two primary roles:
 Both DevKit agents are configured as primary agents. `project-devkit` applies
 the configured `git.mode` to `devkit update` and `devkit skills`; `-Approve`
 stays scoped to `private`, non-paired sync adoption, approved scoped sync
-reset/uncommit, `report send remote` and the Git gateway. Coordinated sync
-commits are a product-owner workflow and are not delegated to `project-devkit`.
+reset/uncommit, approved sync branch actions, `report send remote` and the Git
+gateway. Coordinated sync commits and product-scope sync branch actions are
+product-owner workflows and are not delegated to `project-devkit`.
 
 `project-devkit` keeps only identity, permissions, boundaries and the task
 router in its always-loaded prompt. Git, private-data, inventory, sync, report
@@ -539,11 +569,15 @@ without running `setup`.
 - The engine does not move submodule pins implicitly. Approved sync reset and
   uncommit move only explicitly scoped branch refs after local preservation;
   approved sync commit moves only staged affected branch refs after lock
-  revalidation. They include rollback protection, never contact remotes and
-  never rewrite history.
-- Status, adoption and approved commits read product and child state and write
-  only the approved private `refs/devkit-sync/state` metadata history plus the
-  selected branch refs of an approved commit.
+  revalidation; approved sync branch create writes only local branch refs and
+  branch switch updates symbolic refs and worktrees without hooks or project
+  binaries. They include rollback protection, never delete unrelated branches
+  or create remote-tracking branches, never contact remotes and never rewrite
+  history.
+- Status, adoption, approved commits and approved branch switches read product
+  and child state and write only the approved private
+  `refs/devkit-sync/state` metadata history plus the selected local branch refs
+  of the approved operation. Branch create writes no metadata.
 - The engine never operates on a product repository through the DevKit Git
   gateway; its only Git scope is `<project>/.devkit`.
 - The engine does not push, pull, fetch, rewrite history or change credentials
@@ -570,12 +604,13 @@ without running `setup`.
 Git exit `5` when Git is not installed (missing runtime dependency). A command
 that needs approval or preservation exits `3`; private `prune` and `restore`,
 non-paired `sync adopt`, scoped sync `reset`/`uncommit`, `sync commit`,
-`report send` and the Git gateway use this code. A safety or policy refusal
-exits `4`; this includes private-data source and destination rules, tracked-path
-guards, `-Force` replacement guards, mandatory-skill removal, unsafe sync
-adoption states and unsafe or failed sync reset/uncommit/commit states. Usage,
-config and environment errors remain `1`. The Git gateway passes through the
-Git exit code for any other result.
+`sync branch`, `report send` and the Git gateway use this code. A safety or
+policy refusal exits `4`; this includes private-data source and destination
+rules, tracked-path guards, `-Force` replacement guards, mandatory-skill
+removal, unsafe sync adoption states and unsafe or failed sync
+reset/uncommit/commit/branch states. Usage, config and environment errors
+remain `1`. The Git gateway passes through the Git exit code for any other
+result.
 
 ## Extensibility
 

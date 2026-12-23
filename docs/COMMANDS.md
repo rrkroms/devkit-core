@@ -424,9 +424,10 @@ operations.
 ## `sync`
 
 Inspects workspace state, adopts current state into a private checkpoint,
-performs an explicitly scoped reset or uncommit, or creates approved selective
-coordinated commits. It never contacts remotes, aligns submodule pins
-implicitly, merges, cherry-picks, rebases or rewrites history.
+performs an explicitly scoped reset or uncommit, creates approved selective
+coordinated commits, or creates and switches approved local branches. It never
+contacts remotes, aligns submodule pins implicitly, merges, cherry-picks,
+rebases or rewrites history.
 
 ```powershell
 devkit sync -Path C:\dev\my-project -SyncAction status
@@ -435,16 +436,21 @@ devkit sync -Path C:\dev\my-project -SyncAction reset -Scope product -To <commit
 devkit sync -Path C:\dev\my-project -SyncAction uncommit -Scope devkit -To <commit> -Approve -PreserveLocal
 devkit sync -Path C:\dev\my-project -SyncAction reset -Scope workspace -To <checkpoint> -Approve -PreserveLocal
 devkit sync -Path C:\dev\my-project -SyncAction commit -Message 'Update project files' -Approve
+devkit sync -Path C:\dev\my-project -SyncAction branch -BranchAction create -Name feature -Scope product -Approve
+devkit sync -Path C:\dev\my-project -SyncAction branch -BranchAction switch -Name feature -Scope workspace -Approve
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-SyncAction` | `status` | `status`, `adopt`, `reset`, `uncommit` or `commit` |
-| `-Scope` | none | Required for `reset`/`uncommit`: `product`, `devkit` or `workspace`; rejected by `commit` |
+| `-SyncAction` | `status` | `status`, `adopt`, `reset`, `uncommit`, `commit` or `branch` |
+| `-Scope` | none | Required for `reset`/`uncommit`/`branch`: `product`, `devkit` or `workspace`; rejected by `commit` |
 | `-To` | none | Required for `reset`/`uncommit`: full 40-character commit id or workspace checkpoint id |
 | `-Message` | none | Required non-empty message for `commit`; shared by every affected repository and never stored |
-| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions; rejected by `commit` |
-| `-Approve` | off | Approve adoption, reset, uncommit or commit after review |
+| `-BranchAction` | none | Required for `branch`: `create` or `switch` |
+| `-Name` | none | Required for `branch`: local branch name |
+| `-From` | none | Optional full 40-character local commit id for `branch create`; rejected by `switch` |
+| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions; rejected by `commit` and `branch` |
+| `-Approve` | off | Approve adoption, reset, uncommit, commit or branch after review |
 
 ### Read-only status
 
@@ -461,7 +467,8 @@ devkit sync -Path C:\dev\my-project -SyncAction commit -Message 'Update project 
   `external-change`, `dirty`, `operation-in-progress`, `ambiguous` and
   `pin-drift`.
 
-Status does not refresh the inventory, write files or change Git refs. Product
+Status does not refresh the inventory, write files or change Git refs; scoped
+Git reads never rewrite a repository index. Product
 and child checks use their configured line-ending behavior. Root checks ignore
 submodule worktree dirt because each configured child is inspected directly;
 gitlink HEAD differences remain visible. Duplicate repository IDs are config
@@ -572,6 +579,46 @@ skipped. An incomplete rollback names each affected repository, the failed step
 and the retained backup, and does not hide partial state. A lock at
 `.devkit/sync/operation.lock` serializes sync mutations; review and remove a
 stale lock only when no sync operation is running.
+
+### Approved local branches
+
+`branch` creates or switches local branches. It requires `-BranchAction`,
+`-Name` and `-Scope`; there are no defaults. `create` accepts an optional
+`-From` full 40-character local commit id, and `switch` rejects `-From`.
+`branch` rejects `-Message`, `-To` and `-PreserveLocal`. Without `-Approve`,
+DevKit validates the request read-only, prints the plan (action, scope, name,
+source commit for create, checkpoint, affected repository branches,
+current-to-target HEADs and metadata intent) and exits `3` before any write.
+
+`-Name` must not start with `-`, must pass `git check-ref-format --branch` and
+must be a valid local branch reference. For `workspace`, affected repositories
+are configured children, product, then private `.devkit`; `product` and
+`devkit` affect only that repository.
+
+`create` creates the local branch with `git update-ref refs/heads/<name>
+<target> <zero>` using an expected zero old value. The target is the current
+HEAD by default or `-From`, which must resolve to that exact full commit id
+locally. It creates no remote-tracking branch, changes no current branch, index
+or worktree, writes no metadata and reports the unchanged workspace state.
+
+`switch` requires the branch to exist locally in every affected repository.
+DevKit sets HEAD with `git symbolic-ref HEAD refs/heads/<name>` and updates the
+index and worktree with `git read-tree --reset -u <name>`, so client-side hooks
+and project binaries are never executed. After all switches succeed it appends
+a schema 1 metadata checkpoint with `operation=branch`, the scope and
+`target=<branch>`, then reports the resulting state. It creates no commit, does
+not delete pre-existing branches, moves no pin and contacts no remote.
+
+Both actions refuse with exit `4` and no files changed for dirty tracked
+worktrees, merge/rebase/cherry-pick/revert in progress, detached or unresolved
+Git HEADs, ambiguous repository identities, existing submodule pin drift, an
+existing branch for `create`, a missing branch for `switch` or an invalid name.
+Before mutation, DevKit acquires `.devkit/sync/operation.lock` and revalidates
+the plan, metadata, repository mappings and branch targets; a concurrent change
+exits `4` with no files changed. If a create or switch fails after mutation
+begins, branches created by that failed operation are removed or the previous
+symbolic ref and tree are restored in reverse order with exit `4`, metadata is
+left unchanged and the exact partial state is reported.
 
 ### Approved selective commits
 
@@ -762,11 +809,12 @@ command.
 Git exit `5` when Git is not installed (missing runtime dependency). A missing
 approval or preservation gate exits `3` (`report send`, private
 `prune`/`restore`, non-paired `sync adopt`, scoped sync
-`reset`/`uncommit` and `sync commit`), and a safety or policy refusal exits `4`
-(private-data rules, tracked-path and `-Force` guards, mandatory-skill removal,
-unsafe sync adoption states and unsafe or failed sync
-reset/uncommit/commit states). Usage, config and environment errors remain
-`1`. The Git gateway passes through the Git exit code for any other result.
+`reset`/`uncommit`, `sync commit` and `sync branch`), and a safety or policy
+refusal exits `4` (private-data rules, tracked-path and `-Force` guards,
+mandatory-skill removal, unsafe sync adoption states and unsafe or failed sync
+reset/uncommit/commit/branch states). Usage, config and environment errors
+remain `1`. The Git gateway passes through the Git exit code for any other
+result.
 
 ## Typical workflow
 

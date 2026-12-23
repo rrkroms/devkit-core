@@ -1,6 +1,36 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Get-DevKitSyncTrackedState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RepositoryPath,
+        [Parameter(Mandatory = $true)][string]$ErrorContext
+    )
+
+    # git diff refreshes and rewrites the index even with GIT_OPTIONAL_LOCKS=0,
+    # so read paths derive staged and unstaged state from git status instead.
+    $StatusResult = Invoke-DevKitScopedGit -RepositoryPath $RepositoryPath -UseConfiguredAutoCrLf -Arguments @('status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty')
+    if ($StatusResult.ExitCode -ne 0) {
+        throw "$ErrorContext $($StatusResult.Output -join ' ')"
+    }
+    $Staged = $false
+    $Unstaged = $false
+    foreach ($StatusLine in @($StatusResult.Output)) {
+        $Text = [string]$StatusLine
+        if ($Text.Length -lt 2) { continue }
+        if ($Text.Substring(0, 1) -notin @(' ', '?')) { $Staged = $true }
+        if ($Text.Substring(1, 1) -notin @(' ', '?')) { $Unstaged = $true }
+        if ($Staged -and $Unstaged) { break }
+    }
+    return [pscustomobject]@{
+        Staged   = $Staged
+        Unstaged = $Unstaged
+        Dirty    = ($Staged -or $Unstaged)
+        Lines    = @($StatusResult.Output | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    }
+}
+
 function Get-DevKitSyncRepositoryStatus {
     [CmdletBinding()]
     param(
@@ -35,16 +65,9 @@ function Get-DevKitSyncRepositoryStatus {
         throw "Could not resolve HEAD for repository '$Id' at '$Path'. Create an initial commit or repair the repository before using sync."
     }
     $Head = ([string]$HeadResult.Output | Select-Object -Last 1).Trim()
-    $WorktreeDiff = Invoke-DevKitScopedGit -RepositoryPath $Path -UseConfiguredAutoCrLf -Arguments @('diff', '--name-only', '--ignore-submodules=dirty')
-    if ($WorktreeDiff.ExitCode -ne 0) {
-        throw "Could not inspect worktree changes for '$Path'. $($WorktreeDiff.Output -join ' ')"
-    }
-    $StagedDiff = Invoke-DevKitScopedGit -RepositoryPath $Path -UseConfiguredAutoCrLf -Arguments @('diff', '--cached', '--name-only', '--ignore-submodules=dirty')
-    if ($StagedDiff.ExitCode -ne 0) {
-        throw "Could not inspect staged changes for '$Path'. $($StagedDiff.Output -join ' ')"
-    }
-    $Unstaged = -not [string]::IsNullOrWhiteSpace(($WorktreeDiff.Output -join ''))
-    $Staged = -not [string]::IsNullOrWhiteSpace(($StagedDiff.Output -join ''))
+    $TrackedState = Get-DevKitSyncTrackedState -RepositoryPath $Path -ErrorContext "Could not inspect tracked changes for '$Path'."
+    $Unstaged = [bool]$TrackedState.Unstaged
+    $Staged = [bool]$TrackedState.Staged
     $Dirty = $Unstaged -or $Staged
 
     $GitDirResult = Invoke-DevKitScopedGit -RepositoryPath $Path -Arguments @('rev-parse', '--git-dir')
@@ -226,7 +249,7 @@ function New-DevKitSyncMetadataCommit {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]$Workspace,
-        [ValidateSet('adopt', 'reset', 'uncommit', 'commit')][string]$Operation = 'adopt',
+        [ValidateSet('adopt', 'reset', 'uncommit', 'commit', 'branch')][string]$Operation = 'adopt',
         [AllowEmptyString()][string]$Scope = '',
         [AllowEmptyString()][string]$Target = '',
         [object[]]$Commits = @(),
@@ -402,13 +425,54 @@ function Invoke-DevKitSync {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit')][string]$SyncAction,
+        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch')][string]$SyncAction,
         [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')][string]$Scope = '',
         [string]$To = '',
         [switch]$PreserveLocal,
         [AllowEmptyString()][string]$Message = '',
+        [AllowEmptyString()][ValidateSet('', 'create', 'switch')][string]$BranchAction = '',
+        [AllowEmptyString()][string]$Name = '',
+        [AllowEmptyString()][string]$From = '',
         [switch]$Approve
     )
+
+    if ($SyncAction -ne 'branch' -and
+        (-not [string]::IsNullOrWhiteSpace($BranchAction) -or
+            -not [string]::IsNullOrWhiteSpace($Name) -or
+            -not [string]::IsNullOrWhiteSpace($From))) {
+        throw 'Branch options require -SyncAction branch.'
+    }
+
+    if ($SyncAction -eq 'branch') {
+        if ([string]::IsNullOrWhiteSpace($BranchAction)) {
+            throw 'Pass -BranchAction create or switch for branch.'
+        }
+        if ([string]::IsNullOrWhiteSpace($Name)) {
+            throw 'Pass -Name with the local branch name for branch.'
+        }
+        if ([string]::IsNullOrWhiteSpace($Scope)) {
+            throw 'Pass -Scope product, devkit or workspace for branch.'
+        }
+        if ($PreserveLocal) {
+            throw 'Branch does not accept -PreserveLocal; it creates no snapshot and does not reset worktrees.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Message)) {
+            throw 'Branch does not accept -Message.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($To)) {
+            throw 'Branch does not accept -To.'
+        }
+        if ($BranchAction -eq 'switch' -and -not [string]::IsNullOrWhiteSpace($From)) {
+            throw 'Branch switch does not accept -From.'
+        }
+        $Plan = Get-DevKitSyncBranchPlan -ProjectRoot $ProjectRoot -BranchAction $BranchAction -Name $Name -Scope $Scope -From $From
+        if (-not $Approve) {
+            Show-DevKitSyncBranchPlan -Plan $Plan
+            throw (New-DevKitExitException -ExitCode 3 -Message 'Branch requires -Approve. Review the plan and rerun with -Approve.')
+        }
+        Invoke-DevKitSyncBranch -Plan $Plan
+        return
+    }
 
     if ($SyncAction -eq 'commit') {
         if (-not [string]::IsNullOrWhiteSpace($Scope)) {

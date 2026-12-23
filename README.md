@@ -89,7 +89,7 @@ when `-EngineMode portable` is not requested. The parent project excludes
 | `devkit git` | Run a policy-checked Git command against `.devkit` |
 | `devkit private` | Collect, verify, prune, restore or list private project data |
 | `devkit inventory` | Scan, list, check or explicitly register private and local-only inventory entries |
-| `devkit sync` | Inspect workspace state, adopt a checkpoint, run an approved scoped reset/uncommit or create approved selective commits |
+| `devkit sync` | Inspect workspace state, adopt a checkpoint, run an approved scoped reset/uncommit, create approved selective commits or create and switch approved local branches |
 | `devkit skills` | List, add, remove or check catalogued skills |
 | `devkit update` | Update a portable engine from the system runtime |
 | `devkit report` | Write, list or send a sanitized maintainer report |
@@ -213,11 +213,13 @@ table.
 - It never adds private path rules to a tracked `.gitignore`; it uses
   `.git/info/exclude`.
 - It never operates on a product repository through the DevKit Git gateway.
-- Status, adoption and approved selective commits write only approved private
-  sync metadata and the selected branch refs of an approved commit. Approved
-  scoped reset/uncommit move only the named branch refs after local
-  preservation, keep rollback data and never contact remotes, align submodule
-  pins implicitly or rewrite history.
+- Status, adoption, approved selective commits and approved branch switches
+  write only approved private sync metadata and selected local branch refs of an
+  approved operation; branch create writes no metadata. Approved scoped
+  reset/uncommit and branch switches move only the named local branch refs after
+  local preservation or preflight checks, run no hooks, keep rollback data and
+  never contact remotes, delete unrelated branches, align submodule pins
+  implicitly or rewrite history.
 - It refuses to replace tracked paths.
 - It backs up existing paths under the project's `.devkit/backups/` before
   `-Force` replacement.

@@ -237,6 +237,7 @@ function Invoke-DevKitScopedGit {
         'GIT_REDIRECT_STDERR',
         'GIT_FLUSH',
         'GIT_REFLOG_ACTION',
+        'GIT_OPTIONAL_LOCKS',
         'GIT_AUTHOR_NAME',
         'GIT_AUTHOR_EMAIL',
         'GIT_AUTHOR_DATE',
@@ -273,6 +274,7 @@ function Invoke-DevKitScopedGit {
             Remove-Item -LiteralPath ('Env:' + $Name) -ErrorAction SilentlyContinue
         }
         [System.Environment]::SetEnvironmentVariable('GIT_TERMINAL_PROMPT', '0')
+        [System.Environment]::SetEnvironmentVariable('GIT_OPTIONAL_LOCKS', '0')
         [System.Environment]::SetEnvironmentVariable('GIT_EDITOR', 'echo')
         [System.Environment]::SetEnvironmentVariable('GIT_SEQUENCE_EDITOR', 'echo')
         [System.Environment]::SetEnvironmentVariable('GIT_PAGER', '')

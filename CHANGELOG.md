@@ -147,8 +147,9 @@
   message out of metadata and never move submodule pins. Preflight refuses
   missing or empty staged changes, unstaged affected changes, staged child
   gitlinks, missing checkpoints, in-progress operations, detached or unresolved
-  branches, duplicate IDs, existing pin drift and unresolved Git identity. A
-  lock revalidates metadata, HEADs, branches, mappings, pins and staged trees;
+  branches, duplicate IDs and existing pin drift. DevKit never inspects Git
+  identity; when none is configured, Git fails object creation with its own
+  error. A lock revalidates metadata, HEADs, branches, mappings, pins and staged trees;
   setup without tool migration, inventory verification and validation run
   before commit creation. Metadata records `operation=commit`, empty `scope`
   and `target`, and a `commits` array. Ref updates use expected-old checks in
@@ -157,6 +158,24 @@
   `.devkit/backups/sync-commit-<id>/` when incomplete and report exact partial
   state. Added `-NoToolMigration` to `devkit setup` to skip real tool-folder
   migration without refusing and leave real folders untouched.
+- Added approved local branch creation and switching through
+  `devkit sync -SyncAction branch -BranchAction create|switch -Name <branch>
+  -Scope product|devkit|workspace [-From <commit>] -Approve`. Missing approval
+  prints the read-only plan and exits `3`. Names must not start with `-` and must
+  pass `git check-ref-format --branch`. `create` uses `git update-ref` with an
+  expected zero old value against HEAD or a full 40-character local `-From`
+  commit id, changes no branch, index or worktree and writes no metadata.
+  `switch` requires local branches, sets HEAD and tree without hooks or project
+  binaries, and appends `operation=branch`, scope and target metadata. Workspace
+  scope orders configured children, product, then `.devkit`. Preflight refuses
+  dirty worktrees, in-progress operations, detached or unresolved HEADs,
+  duplicate IDs, pin drift, wrong branch existence and invalid names with exit
+  `4`; mutation failures restore prior symbolic refs and trees in reverse order,
+  leave metadata unchanged and report exact partial state. No branch deletion,
+  remote-tracking creation, push, tag or pin movement. Scoped Git invocations
+  now set `GIT_OPTIONAL_LOCKS=0` and sync reads staged and unstaged state
+  through `git status --porcelain` instead of `git diff`, so read-only sync
+  work never refreshes or rewrites a repository index.
 
 ## 0.3.0
 

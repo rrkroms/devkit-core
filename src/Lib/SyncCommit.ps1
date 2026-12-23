@@ -53,11 +53,8 @@ function Get-DevKitSyncCommitRepositoryInfo {
     }
     $StagedPaths = @($StagedResult.Output | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
 
-    $UnstagedResult = Invoke-DevKitScopedGit -RepositoryPath $Repository.path -UseConfiguredAutoCrLf -Arguments @('diff', '--name-only', '--ignore-submodules=dirty')
-    if ($UnstagedResult.ExitCode -ne 0) {
-        throw (New-DevKitExitException -ExitCode 4 -Message "Could not inspect unstaged changes for repository '$($Repository.id)'. $($UnstagedResult.Output -join ' ')")
-    }
-    $UnstagedPaths = @($UnstagedResult.Output | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
+    $UnstagedState = Get-DevKitSyncTrackedState -RepositoryPath $Repository.path -ErrorContext "Could not inspect unstaged changes for repository '$($Repository.id)'."
+    $UnstagedPaths = @($UnstagedState.Lines | Where-Object { ([string]$_).Length -ge 4 -and ([string]$_).Substring(1, 1) -ne ' ' } | ForEach-Object { ([string]$_).Substring(3) })
 
     $ParentTreeResult = Invoke-DevKitScopedGit -RepositoryPath $Repository.path -Arguments @('rev-parse', 'HEAD^{tree}')
     if ($ParentTreeResult.ExitCode -ne 0) {

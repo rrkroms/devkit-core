@@ -578,13 +578,8 @@ function Restore-DevKitSyncRepositoryState {
         throw "Repository '$($Repository.id)' HEAD is '$CurrentHead' instead of expected '$ExpectedHead'; refusing to overwrite a concurrent change."
     }
     if ($CurrentHead -eq $OriginalHead) {
-        $WorktreeDiff = Invoke-DevKitScopedGit -RepositoryPath $Repository.path -UseConfiguredAutoCrLf -Arguments @('diff', '--name-only', '--ignore-submodules=dirty')
-        $StagedDiff = Invoke-DevKitScopedGit -RepositoryPath $Repository.path -UseConfiguredAutoCrLf -Arguments @('diff', '--cached', '--name-only', '--ignore-submodules=dirty')
-        if ($WorktreeDiff.ExitCode -ne 0 -or $StagedDiff.ExitCode -ne 0) {
-            throw "Repository '$($Repository.id)' tracked state could not be verified during rollback."
-        }
-        if ([string]::IsNullOrWhiteSpace(($WorktreeDiff.Output -join '')) -and
-            [string]::IsNullOrWhiteSpace(($StagedDiff.Output -join ''))) {
+        $TrackedState = Get-DevKitSyncTrackedState -RepositoryPath $Repository.path -ErrorContext "Repository '$($Repository.id)' tracked state could not be verified during rollback."
+        if (-not $TrackedState.Dirty) {
             return $false
         }
     }

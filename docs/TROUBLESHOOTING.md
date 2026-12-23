@@ -332,6 +332,36 @@ exits `3` with no files changed.
   the root gitlink stayed unchanged. Resolve the pin through a separate
   approved owner decision; commit never moves pins.
 
+## Sync branch fails
+
+`devkit sync -SyncAction branch` requires `-BranchAction create|switch`, `-Name`
+and `-Scope`, with no defaults. Review the read-only plan printed without
+`-Approve`; missing approval exits `3` with no files changed.
+
+- Missing or invalid `-BranchAction`, `-Name` or `-Scope` exits `1`. Supply
+  `create` or `switch`, a valid local branch name and `product`, `devkit` or
+  `workspace`. `-From` is accepted only by `create` and must be a full
+  40-character local commit id; `-Message`, `-To` and `-PreserveLocal` are
+  rejected.
+- Names starting with `-` or failing `git check-ref-format --branch` are
+  refused. Choose a normal local branch name.
+- `existing branch ...` means `create` found the branch already present;
+  `local branch ... is missing` means `switch` could not find it in every
+  affected repository. DevKit never creates a branch from a remote-tracking ref
+  and never deletes branches.
+- `dirty`, `operation in progress`, `attached Git branches`, `ambiguous
+  repository identities` and `existing submodule pin drift` are preflight
+  refusals with exit `4`. Commit or stash tracked changes, finish the Git
+  operation, reattach branches, fix duplicate IDs or align pins first.
+- `Another sync operation is active or left a lock` or `changed ... while
+  acquiring the operation lock` means `.devkit/sync/operation.lock` exists or the
+  plan changed before mutation. No files were changed; review status and retry.
+- A failed create removes branches it created; a failed switch restores the
+  prior symbolic ref and tree in reverse order. Metadata stays unchanged and the
+  message reports `Rollback completed` or exact partial state with
+  `Rollback incomplete`. Inspect the reported repositories and retry only after
+  confirming state.
+
 ## Mandatory skill is not ready or has drift
 
 ```text
