@@ -153,6 +153,306 @@ function Read-DevKitToolRegistry {
     return $Registry
 }
 
+function Get-DevKitToolTemplateConfigPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool
+    )
+
+    if ([string]::IsNullOrWhiteSpace([string]$Tool.TemplatePath)) {
+        return ''
+    }
+    return Get-DevKitNormalizedPath -Path (Join-Path $Tool.TemplatePath ($Tool.configTarget -replace '/', [System.IO.Path]::DirectorySeparatorChar))
+}
+
+function Get-DevKitToolOverlayConfigPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool
+    )
+
+    return Get-DevKitNormalizedPath -Path (Join-Path $Tool.OverlayPath ($Tool.configTarget -replace '/', [System.IO.Path]::DirectorySeparatorChar))
+}
+
+function Test-DevKitToolTemplatePlaceholderValue {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Value
+    )
+
+    if ($Value -match '^(?i)(?:\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\{\{[^}]+\}\}|<[^>]+>|your[-_].*|example.*|sample.*|changeme.*|placeholder.*|redacted.*|\[REDACTED\]|x{4,}|\*+|process\.env\..+|env\..+|os\.environ\..+)') {
+        return $true
+    }
+    return $false
+}
+
+function Get-DevKitToolTemplateJsonViolation {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]$Value,
+        [int]$Depth = 0
+    )
+
+    if ($null -eq $Value) {
+        return ''
+    }
+    if ($Depth -gt 64) {
+        return 'JSON nesting is too deep'
+    }
+    if ($Value -is [string]) {
+        $Text = [string]$Value
+        if ($Text -match '^(?i)[A-Z]:[\\/]') {
+            return 'absolute Windows path'
+        }
+        if ($Text.StartsWith('\\', [System.StringComparison]::Ordinal)) {
+            return 'UNC absolute path'
+        }
+        if ($Text.StartsWith('/', [System.StringComparison]::Ordinal) -or $Text.StartsWith('\', [System.StringComparison]::Ordinal)) {
+            return 'absolute path'
+        }
+        if ($Text -match '^~[\\/]') {
+            return 'home absolute path'
+        }
+        $Segments = @(($Text -replace '\\', '/') -split '/')
+        if ($Segments -contains '..') {
+            return "'..' path traversal"
+        }
+        return ''
+    }
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($Key in @($Value.Keys)) {
+            $Violation = Get-DevKitToolTemplateJsonViolation -Value $Value[$Key] -Depth ($Depth + 1)
+            if (-not [string]::IsNullOrWhiteSpace($Violation)) {
+                return $Violation
+            }
+        }
+        return ''
+    }
+    if ($Value -is [System.Collections.IEnumerable] -and -not ($Value -is [string])) {
+        foreach ($Item in @($Value)) {
+            $Violation = Get-DevKitToolTemplateJsonViolation -Value $Item -Depth ($Depth + 1)
+            if (-not [string]::IsNullOrWhiteSpace($Violation)) {
+                return $Violation
+            }
+        }
+        return ''
+    }
+    if ($Value -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($Property in @($Value.PSObject.Properties)) {
+            $Violation = Get-DevKitToolTemplateJsonViolation -Value $Property.Value -Depth ($Depth + 1)
+            if (-not [string]::IsNullOrWhiteSpace($Violation)) {
+                return $Violation
+            }
+        }
+    }
+    return ''
+}
+
+function Get-DevKitToolTemplateTextViolation {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    $SecretPatterns = @(
+        @{ Pattern = '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'; Reason = 'private key material' },
+        @{ Pattern = '(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])'; Reason = 'AWS access key' },
+        @{ Pattern = '(?i)\bgh[pousr]_[A-Za-z0-9]{30,}\b'; Reason = 'GitHub token' },
+        @{ Pattern = '(?i)\bgithub_pat_[A-Za-z0-9_]{20,}\b'; Reason = 'GitHub token' },
+        @{ Pattern = '(?i)\bxox[baprs]-[A-Za-z0-9-]{10,}\b'; Reason = 'Slack token' },
+        @{ Pattern = '(?i)\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b'; Reason = 'API secret key' },
+        @{ Pattern = '\bAIza[0-9A-Za-z_-]{30,}\b'; Reason = 'Google API key' },
+        @{ Pattern = '(?i)\bsk_live_[A-Za-z0-9]{16,}\b'; Reason = 'Stripe secret key' },
+        @{ Pattern = '(?i)\bAuthorization\s*[:=]\s*["'']?Bearer\s+[A-Za-z0-9._~+/=-]{16,}'; Reason = 'Bearer token' },
+        @{ Pattern = '\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b'; Reason = 'JWT token' }
+    )
+    foreach ($Entry in $SecretPatterns) {
+        if ($Text -match $Entry.Pattern) {
+            return $Entry.Reason
+        }
+    }
+
+    $AssignmentPattern = '(?i)\b(?:api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key)\b["'']?\s*[:=]\s*["'']?([A-Za-z0-9+/=._-]{12,})["'']?'
+    foreach ($Match in [regex]::Matches($Text, $AssignmentPattern)) {
+        $Value = $Match.Groups[1].Value
+        if (-not (Test-DevKitToolTemplatePlaceholderValue -Value $Value)) {
+            return 'secret-like key/value assignment'
+        }
+    }
+
+    if ($Text -match '(?i)(?<![A-Za-z0-9])[A-Z]:[\\/]') {
+        return 'absolute Windows path'
+    }
+    if ($Text -match '(?<![\\/])\\{2,}[A-Za-z0-9._-]+\\') {
+        return 'UNC absolute path'
+    }
+    if ($Text -match '(?<![\w.])\.\.[\\/]') {
+        return "'..' path traversal"
+    }
+    if ($Text -match '(?m)(?:^|[\s"''`(=:])/(?:[A-Za-z0-9._-]+/)+') {
+        return 'absolute POSIX path'
+    }
+    if ($Text -match '(?m)(?:^|[\s"''`(=:])/(?:home|Users|root|tmp|var|etc|opt|mnt|srv|usr|bin|dev|proc|data)(?:/|[\s"'',;)]|$)') {
+        return 'absolute POSIX path'
+    }
+    if ($Text -match '(?m)(?:^|[\s"''`(=:])~[\\/]') {
+        return 'home absolute path'
+    }
+
+    $Extension = [System.IO.Path]::GetExtension($Path)
+    if ($Extension -ieq '.json') {
+        try {
+            $Parsed = $Text | ConvertFrom-Json -ErrorAction Stop
+        }
+        catch {
+            return ''
+        }
+        $JsonViolation = Get-DevKitToolTemplateJsonViolation -Value $Parsed
+        if (-not [string]::IsNullOrWhiteSpace($JsonViolation)) {
+            return $JsonViolation
+        }
+    }
+    return ''
+}
+
+function Assert-DevKitToolTemplateLink {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][System.IO.FileSystemInfo]$Item,
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$Label
+    )
+
+    $TargetValue = $Item.Target
+    if ($null -eq $TargetValue) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template link '$Label': the link has no target.")
+    }
+    if ($TargetValue -is [array]) {
+        $TargetValue = $TargetValue[0]
+    }
+    $RawTarget = [string]$TargetValue
+    if ([string]::IsNullOrWhiteSpace($RawTarget)) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template link '$Label': the link has no target.")
+    }
+    $NormalizedRaw = $RawTarget -replace '\\', '/'
+    $Resolved = Get-DevKitLinkTarget -Path $Item.FullName
+    if ([string]::IsNullOrWhiteSpace([string]$Resolved) -or -not (Test-DevKitPathWithin -ParentPath $ProjectRoot -ChildPath $Resolved)) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template link '$Label': target escapes the project.")
+    }
+
+    $ReservedRelatives = @(
+        '.devkit/generated',
+        '.devkit/engine',
+        '.devkit/backups',
+        '.devkit/mounts',
+        '.devkit/sync',
+        '.devkit/reports',
+        '.devkit/state.json',
+        '.devkit/config.local.json'
+    )
+    foreach ($ReservedRelative in $ReservedRelatives) {
+        $ReservedFull = Get-DevKitNormalizedPath -Path (Join-Path $ProjectRoot ($ReservedRelative -replace '/', [System.IO.Path]::DirectorySeparatorChar))
+        if ((Test-DevKitSamePath -FirstPath $ReservedFull -SecondPath $Resolved) -or
+            (Test-DevKitPathWithin -ParentPath $ReservedFull -ChildPath $Resolved)) {
+            throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template link '$Label': target writes into reserved managed path '$ReservedRelative'.")
+        }
+    }
+    if ([System.IO.Path]::IsPathRooted($RawTarget) -or
+        $NormalizedRaw -match '^[A-Za-z]:' -or
+        $NormalizedRaw.StartsWith('/', [System.StringComparison]::Ordinal)) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template link '$Label': absolute path target '$RawTarget'.")
+    }
+    $Segments = @($NormalizedRaw -split '/')
+    if ($Segments -contains '..') {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template link '$Label': '..' traversal target '$RawTarget'.")
+    }
+}
+
+function Assert-DevKitToolTemplateTree {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RootPath,
+        [Parameter(Mandatory = $true)][string]$ProjectRoot
+    )
+
+    $Stack = New-Object System.Collections.Stack
+    $Stack.Push($RootPath)
+    while ($Stack.Count -gt 0) {
+        $Current = [string]$Stack.Pop()
+        foreach ($Item in @(Get-ChildItem -LiteralPath $Current -Force | Sort-Object Name)) {
+            $Relative = (Get-DevKitRelativePath -RootPath $ProjectRoot -Path $Item.FullName) -replace '\\', '/'
+            $IsLink = Test-DevKitIsLink -Item $Item
+            if ($IsLink) {
+                Assert-DevKitToolTemplateLink -Item $Item -ProjectRoot $ProjectRoot -Label $Relative
+                continue
+            }
+            $SensitiveReason = Get-DevKitPrivateSensitiveReason -Name $Item.Name
+            if (-not [string]::IsNullOrWhiteSpace($SensitiveReason)) {
+                throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template path '$Relative': $SensitiveReason.")
+            }
+            if ($Item.PSIsContainer) {
+                $Stack.Push($Item.FullName)
+                continue
+            }
+            $Text = [System.IO.File]::ReadAllText($Item.FullName)
+            $Violation = Get-DevKitToolTemplateTextViolation -Text $Text -Path $Item.FullName
+            if (-not [string]::IsNullOrWhiteSpace($Violation)) {
+                throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template file '$Relative': $Violation.")
+            }
+        }
+    }
+}
+
+function Assert-DevKitToolTemplates {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][object[]]$Tools
+    )
+
+    $TemplatesRoot = Join-Path $ProjectRoot '.devkit/profile/tool-templates'
+    if (-not (Test-Path -LiteralPath $TemplatesRoot)) {
+        return
+    }
+    $RootItem = Get-Item -LiteralPath $TemplatesRoot -Force -ErrorAction Stop
+    if (Test-DevKitIsLink -Item $RootItem) {
+        Assert-DevKitToolTemplateLink -Item $RootItem -ProjectRoot $ProjectRoot -Label '.devkit/profile/tool-templates'
+    }
+    if (-not $RootItem.PSIsContainer) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool templates path '.devkit/profile/tool-templates': expected a directory.")
+    }
+
+    $Known = @{}
+    $SkillDirectories = @{}
+    foreach ($Tool in @($Tools)) {
+        $Known[[string]$Tool.id] = $true
+        $SkillDirectories[[string]$Tool.id] = [string]$Tool.skillDirectory
+    }
+    foreach ($Item in @(Get-ChildItem -LiteralPath $TemplatesRoot -Force | Sort-Object Name)) {
+        if (-not $Known.ContainsKey($Item.Name)) {
+            throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template for unknown tool id '$($Item.Name)'. Use a registered tool id under .devkit/profile/tool-templates/.")
+        }
+        $Relative = (Get-DevKitRelativePath -RootPath $ProjectRoot -Path $Item.FullName) -replace '\\', '/'
+        if (Test-DevKitIsLink -Item $Item) {
+            Assert-DevKitToolTemplateLink -Item $Item -ProjectRoot $ProjectRoot -Label $Relative
+        }
+        if (-not $Item.PSIsContainer) {
+            throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template '$Relative': template root must be a directory.")
+        }
+        $SkillDirectory = [string]$SkillDirectories[$Item.Name]
+        if (-not [string]::IsNullOrWhiteSpace($SkillDirectory)) {
+            foreach ($Child in @(Get-ChildItem -LiteralPath $Item.FullName -Force | Sort-Object Name)) {
+                if ($Child.Name -ieq $SkillDirectory) {
+                    $ChildRelative = (Get-DevKitRelativePath -RootPath $ProjectRoot -Path $Child.FullName) -replace '\\', '/'
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Refusing tool template path '$ChildRelative': shared skills belong in '.devkit/profile/skills'. Tool templates cannot define skills.")
+                }
+            }
+        }
+        Assert-DevKitToolTemplateTree -RootPath $Item.FullName -ProjectRoot $ProjectRoot
+    }
+}
+
 function Get-DevKitResolvedTools {
     [CmdletBinding()]
     param(
@@ -180,6 +480,7 @@ function Get-DevKitResolvedTools {
             }
         }
     }
+    Assert-DevKitToolTemplates -ProjectRoot $ProjectRoot -Tools @($Registry.tools)
 
     $Resolved = @()
     foreach ($Tool in @($Registry.tools)) {
@@ -212,6 +513,7 @@ function Get-DevKitResolvedTools {
             ConfigTemplatePath = $ConfigTemplatePath
             ConfigTargetPath   = $ConfigTargetPath
             OverlayPath        = Join-Path $ProjectRoot ('.devkit/profile/tools/' + [string]$Tool.id)
+            TemplatePath       = Join-Path $ProjectRoot ('.devkit/profile/tool-templates/' + [string]$Tool.id)
         }
     }
     return @($Resolved)
@@ -384,12 +686,26 @@ function Get-DevKitToolAgentSources {
         }
     }
 
+    $TemplateAgents = Join-Path $Tool.TemplatePath $Tool.agentDirectory
+    if (Test-Path -LiteralPath $TemplateAgents -PathType Container) {
+        foreach ($File in @(Get-ChildItem -LiteralPath $TemplateAgents -File -Filter '*.md' | Sort-Object Name)) {
+            if ($Sources.ContainsKey($File.Name)) {
+                if ((Get-DevKitFileHash -Path $Sources[$File.Name]) -ne (Get-DevKitFileHash -Path $File.FullName)) {
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Tool template agent '$($File.BaseName)' from '$($File.FullName)' conflicts with '$($Sources[$File.Name])'. Use identical content or remove one source.")
+                }
+                continue
+            }
+            $Order += $File.Name
+            $Sources[$File.Name] = $File.FullName
+        }
+    }
+
     $OverlayAgents = Join-Path $Tool.OverlayPath $Tool.agentDirectory
     if (Test-Path -LiteralPath $OverlayAgents -PathType Container) {
         foreach ($File in @(Get-ChildItem -LiteralPath $OverlayAgents -File -Filter '*.md' | Sort-Object Name)) {
             if ($Sources.ContainsKey($File.Name)) {
                 if ((Get-DevKitFileHash -Path $Sources[$File.Name]) -ne (Get-DevKitFileHash -Path $File.FullName)) {
-                    throw "Tool overlay agent '$($File.BaseName)' from '$($File.FullName)' conflicts with '$($Sources[$File.Name])'. Use identical content or remove one source."
+                    throw (New-DevKitExitException -ExitCode 4 -Message "Tool overlay agent '$($File.BaseName)' from '$($File.FullName)' conflicts with '$($Sources[$File.Name])'. Use identical content or remove one source.")
                 }
                 continue
             }
@@ -414,9 +730,13 @@ function Get-DevKitToolConfigSource {
         [Parameter(Mandatory = $true)]$Tool
     )
 
-    $OverlayConfig = Join-Path $Tool.OverlayPath ($Tool.configTarget -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+    $OverlayConfig = Get-DevKitToolOverlayConfigPath -Tool $Tool
     if (Test-Path -LiteralPath $OverlayConfig -PathType Leaf) {
-        return Get-DevKitNormalizedPath -Path $OverlayConfig
+        return $OverlayConfig
+    }
+    $TemplateConfig = Get-DevKitToolTemplateConfigPath -Tool $Tool
+    if (-not [string]::IsNullOrWhiteSpace($TemplateConfig) -and (Test-Path -LiteralPath $TemplateConfig -PathType Leaf)) {
+        return $TemplateConfig
     }
     return Get-DevKitNormalizedPath -Path $Tool.ConfigTemplatePath
 }
@@ -430,12 +750,25 @@ function Get-DevKitOpenCodeConfig {
     )
 
     $Base = [System.IO.File]::ReadAllText($Tool.ConfigTemplatePath) | ConvertFrom-Json
-    $EnginePermissions = @(Get-DevKitProperty -Object $Base -Name 'permissions' -Default @())
+    $EnginePermissionValue = Get-DevKitProperty -Object $Base -Name 'permissions' -Default @()
+    $EnginePermissions = @()
+    if ($null -ne $EnginePermissionValue) {
+        $EnginePermissions = @($EnginePermissionValue | Where-Object { $null -ne $_ })
+    }
     $Permissions = $EnginePermissions
-    $ConfigSource = Get-DevKitToolConfigSource -Tool $Tool
-    if (-not (Test-DevKitSamePath -FirstPath $ConfigSource -SecondPath $Tool.ConfigTemplatePath)) {
-        $Overlay = [System.IO.File]::ReadAllText($ConfigSource) | ConvertFrom-Json
-        foreach ($Property in @($Overlay.PSObject.Properties)) {
+
+    $LayerPaths = @()
+    $TemplateConfig = Get-DevKitToolTemplateConfigPath -Tool $Tool
+    if (-not [string]::IsNullOrWhiteSpace($TemplateConfig) -and (Test-Path -LiteralPath $TemplateConfig -PathType Leaf)) {
+        $LayerPaths += $TemplateConfig
+    }
+    $OverlayConfig = Get-DevKitToolOverlayConfigPath -Tool $Tool
+    if (Test-Path -LiteralPath $OverlayConfig -PathType Leaf) {
+        $LayerPaths += $OverlayConfig
+    }
+    foreach ($LayerPath in $LayerPaths) {
+        $Layer = [System.IO.File]::ReadAllText($LayerPath) | ConvertFrom-Json
+        foreach ($Property in @($Layer.PSObject.Properties)) {
             if ($Property.Name -eq 'permissions') {
                 continue
             }
@@ -446,12 +779,19 @@ function Get-DevKitOpenCodeConfig {
                 $Base | Add-Member -NotePropertyName $Property.Name -NotePropertyValue $Property.Value
             }
         }
-        $Permissions = @(Get-DevKitProperty -Object $Overlay -Name 'permissions' -Default $EnginePermissions)
+        if ($null -ne $Layer.PSObject.Properties['permissions']) {
+            $LayerPermissions = Get-DevKitProperty -Object $Layer -Name 'permissions' -Default @()
+            $Permissions = @()
+            if ($null -ne $LayerPermissions) {
+                $Permissions = @($LayerPermissions | Where-Object { $null -ne $_ })
+            }
+        }
     }
 
     $Merged = @()
     $Seen = @{}
-    $AllPermissions = @($Permissions) + $EnginePermissions + @(Get-DevKitPrivatePermissionRules -WorkspaceRoot $WorkspaceRoot -Config $Config)
+    $RawPermissions = @(@($Permissions) + @($EnginePermissions) + @(Get-DevKitPrivatePermissionRules -WorkspaceRoot $WorkspaceRoot -Config $Config))
+    $AllPermissions = @($RawPermissions | Where-Object { $null -ne $_ })
     foreach ($Rule in $AllPermissions) {
         $Key = ([string](Get-DevKitProperty -Object $Rule -Name 'action' -Default '')) + "`0" +
             ([string](Get-DevKitProperty -Object $Rule -Name 'resource' -Default '')) + "`0" +
@@ -492,19 +832,96 @@ function Get-DevKitToolOverlayEntries {
     return @($Entries)
 }
 
+function Get-DevKitToolTemplateEntries {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool
+    )
+
+    if (-not (Test-Path -LiteralPath $Tool.TemplatePath -PathType Container)) {
+        return @()
+    }
+    $Reserved = @($Tool.agentDirectory, $Tool.skillDirectory)
+    $ConfigFirstSegment = ([string]$Tool.configTarget -split '/')[0]
+    $Reserved += $ConfigFirstSegment
+    $Entries = @()
+    foreach ($Item in @(Get-ChildItem -LiteralPath $Tool.TemplatePath -Force | Sort-Object Name)) {
+        if ($Item.Name -in $Reserved) {
+            continue
+        }
+        $Entries += [pscustomobject]@{
+            Name       = $Item.Name
+            SourcePath = $Item.FullName
+            Kind       = if ($Item.PSIsContainer) { 'Directory' } else { 'File' }
+        }
+    }
+    return @($Entries)
+}
+
+function Get-DevKitToolEntryContentHash {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][object]$Entry
+    )
+
+    if ($Entry.Kind -eq 'Directory') {
+        return Get-DevKitDirectoryContentHash -Path $Entry.SourcePath
+    }
+    return Get-DevKitFileHash -Path $Entry.SourcePath
+}
+
+function Get-DevKitToolEntries {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool
+    )
+
+    $Merged = @()
+    $ByName = @{}
+    foreach ($Entry in @(Get-DevKitToolTemplateEntries -Tool $Tool)) {
+        $Merged += $Entry
+        $ByName[$Entry.Name] = $Entry
+    }
+    foreach ($Entry in @(Get-DevKitToolOverlayEntries -Tool $Tool)) {
+        if ($ByName.ContainsKey($Entry.Name)) {
+            $Existing = $ByName[$Entry.Name]
+            $Same = ([string]$Existing.Kind -eq [string]$Entry.Kind) -and
+                ((Get-DevKitToolEntryContentHash -Entry $Existing) -eq (Get-DevKitToolEntryContentHash -Entry $Entry))
+            if (-not $Same) {
+                throw (New-DevKitExitException -ExitCode 4 -Message "Tool overlay entry '$($Entry.Name)' from '$($Entry.SourcePath)' conflicts with tracked template entry '$($Existing.SourcePath)'. Use identical content or remove one source.")
+            }
+            continue
+        }
+        $Merged += $Entry
+        $ByName[$Entry.Name] = $Entry
+    }
+    return @($Merged)
+}
+
+function Add-DevKitToolEntries {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]$Tool,
+        [object[]]$Entries = @()
+    )
+
+    foreach ($Entry in @($Entries)) {
+        $TargetPath = Join-Path $Tool.GeneratedPath $Entry.Name
+        if (Test-Path -LiteralPath $TargetPath) {
+            throw "Tool entry '$($Entry.Name)' collides with a DevKit-managed entry in '$($Tool.GeneratedPath)'."
+        }
+        Set-DevKitLink -LinkPath $TargetPath -TargetPath $Entry.SourcePath -Kind $Entry.Kind -AllowCopy -Force | Out-Null
+    }
+}
+
 function Add-DevKitToolOverlayEntries {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]$Tool
     )
 
-    foreach ($Entry in @(Get-DevKitToolOverlayEntries -Tool $Tool)) {
-        $TargetPath = Join-Path $Tool.GeneratedPath $Entry.Name
-        if (Test-Path -LiteralPath $TargetPath) {
-            throw "Tool overlay entry '$($Entry.Name)' collides with a DevKit-managed entry in '$($Tool.GeneratedPath)'."
-        }
-        Set-DevKitLink -LinkPath $TargetPath -TargetPath $Entry.SourcePath -Kind $Entry.Kind -AllowCopy -Force | Out-Null
-    }
+    $Entries = @(Get-DevKitToolEntries -Tool $Tool)
+    Add-DevKitToolEntries -Tool $Tool -Entries $Entries
 }
 
 function New-DevKitGeneratedToolConfig {
@@ -545,6 +962,7 @@ function New-DevKitGeneratedToolFolder {
     )
 
     $AgentSources = @(Get-DevKitToolAgentSources -ProjectRoot $ProjectRoot -Tool $Tool)
+    $ArbitraryEntries = @(Get-DevKitToolEntries -Tool $Tool)
     if ($Tool.configAdapter -eq 'opencode') {
         $null = Get-DevKitOpenCodeConfig -Tool $Tool -WorkspaceRoot $WorkspaceRoot -Config $Config
     }
@@ -574,7 +992,13 @@ function New-DevKitGeneratedToolFolder {
             Write-Host "Preserving nested overlay agents without linking them: $($Directory.FullName)" -ForegroundColor Yellow
         }
     }
-    Add-DevKitToolOverlayEntries -Tool $Tool
+    $TemplateAgents = Join-Path $Tool.TemplatePath $Tool.agentDirectory
+    if (Test-Path -LiteralPath $TemplateAgents -PathType Container) {
+        foreach ($Directory in @(Get-ChildItem -LiteralPath $TemplateAgents -Directory -Force | Sort-Object Name)) {
+            Write-Host "Preserving nested template agents without linking them: $($Directory.FullName)" -ForegroundColor Yellow
+        }
+    }
+    Add-DevKitToolEntries -Tool $Tool -Entries $ArbitraryEntries
 
     $SharedSkills = Join-Path (Get-DevKitGeneratedRoot -ProjectRoot $ProjectRoot) 'skills'
     Set-DevKitLink `

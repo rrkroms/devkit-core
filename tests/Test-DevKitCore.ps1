@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$KeepTestWorkspace,
-    [ValidateSet('All', 'Package', 'Core', 'Schema', 'Git', 'Private', 'Sync', 'Reports', 'Folders', 'Workspace', 'Static')]
+    [ValidateSet('All', 'Package', 'Core', 'Schema', 'Git', 'Private', 'Sync', 'Reports', 'Folders', 'Workspace', 'Templates', 'Static')]
     [string[]]$Suite = @('All')
 )
 
@@ -472,7 +472,7 @@ function Get-TestGitStatus {
 
 try {
 
-    $SuiteOrder = @('Package', 'Core', 'Schema', 'Git', 'Private', 'Sync', 'Reports', 'Folders', 'Workspace', 'Static')
+    $SuiteOrder = @('Package', 'Core', 'Schema', 'Git', 'Private', 'Sync', 'Reports', 'Folders', 'Workspace', 'Templates', 'Static')
     $SuiteFiles = @{
         Package   = '01-package.ps1'
         Core      = '02-core.ps1'
@@ -483,6 +483,7 @@ try {
         Reports   = '06-reports.ps1'
         Folders   = '07-folders.ps1'
         Workspace = '08-workspace.ps1'
+        Templates = '14-tool-templates.ps1'
         Static    = '09-static.ps1'
     }
     $SuiteRequires = @{

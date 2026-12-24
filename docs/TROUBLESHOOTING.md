@@ -113,6 +113,25 @@ all enabled tools, so two tools cannot provide different content for one skill
 ID. A disabled tool's overlay remains on disk but does not contribute agents or
 skills. See `docs/COMMANDS.md` for config and arbitrary-entry preservation.
 
+## Setup refuses a tracked tool template
+
+Tracked templates under `.devkit/profile/tool-templates/<tool-id>/` are
+validated on every setup, including `-DryRun`, before any file changes. Setup
+exits `4` and names the refused file when a template tree contains an unknown
+tool ID, an absolute or `..` path, a link out of the project or into a reserved
+managed path, a secret-like name or content, or a `skills` directory. Fix the
+named file, or move shared skills to `.devkit/profile/skills/`, and rerun
+setup. `devkit validate` reports the same refusals with exit `2`.
+
+An agent or entry conflict between a template, an overlay and an existing
+canonical definition is resolved the same way as overlay conflicts: keep one
+source or make the duplicates byte-identical so they collapse. A disabled tool
+consumes no template, but its template tree is still validated. Approved sync
+reset restores tracked templates with the private repository history, while
+`-PreserveLocal` keeps the ignored overlays; uncommitted tracked template
+changes stop reset through the clean-worktree preflight. Commit or revert them
+first.
+
 ## Config expects a different engine version
 
 `init` and `update` record the running runtime version. A project whose config

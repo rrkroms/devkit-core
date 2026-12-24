@@ -14,6 +14,7 @@ Run only the suite that matches the change while iterating:
 | `Git` | Git gateway, recovery, tracked paths, multi-repo | Gateway or repository policy |
 | `Private` | Collect, prune, restore, caps, links, rollback, inventory and registration | Private data |
 | `Sync` | Status, adoption, scoped reset/uncommit, selective commit gates, local branch create/switch, workspace checkpoints, snapshots, mount links, submodule pins and rollback | Workspace sync |
+| `Templates` | Tracked tool templates, local overlays, precedence, permission merging, agent and entry conflicts, validation refusals, reset preservation and portable update | Tool templates |
 | `Reports` | Local and remote report sending | Reports |
 | `Folders` | Managed folder links and Git excludes | Folders |
 | `Workspace` | Superproject, backup, invalid input, doctor, exit codes | Workspace or exit codes |

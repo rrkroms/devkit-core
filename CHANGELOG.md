@@ -89,6 +89,25 @@
   enabled overlay skills join the shared tree with identical-duplicate
   collapsing and conflict refusal. `/profile/tools/` is required to be ignored
   and is never staged or committed by setup.
+- Added tracked tool templates in `.devkit/profile/tool-templates/<tool-id>/`.
+  Teams author and commit shared per-tool defaults in the project DevKit
+  repository; DevKit never creates, modifies, deletes or commits template
+  files, and `init` creates no template directory. Setup layers each tool from
+  engine defaults, then the tracked template, then the ignored local overlay:
+  non-permission config properties override earlier layers, the `permissions`
+  array comes from the most specific layer that supplies one, missing engine
+  and private-data rules are appended with exact-duplicate collapsing and
+  `default_agent` stays `project-devkit`; copy-adapter configs are copied
+  verbatim (local overlay, then template, then engine). Template agents and
+  arbitrary entries are additive with byte-identical collapsing, and different
+  content for an existing ID stops setup with exit `4`. Every setup (including
+  `-DryRun`), `validate` and portable `update` validate all template trees
+  first, refusing unknown tool IDs, absolute or `..` paths, links that escape
+  the project or target reserved managed paths, secret-like names or content,
+  and a template `skills` directory. Tracked templates are restored with the
+  private history by approved sync reset, while `-PreserveLocal` keeps the
+  ignored overlays; uncommitted tracked template changes stop coordinated
+  operations through the clean-worktree preflight.
 - Added the unified private-data inventory in `.devkit/private/manifest.json`
   schema 3. Init creates the manifest, setup refreshes it, and `devkit inventory
   scan|list|status|verify` inventories ordinary private inputs, local-only files,

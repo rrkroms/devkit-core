@@ -216,6 +216,55 @@ Overlay behavior:
   generated tool folder with the normal verified-copy fallback. A collision
   with a DevKit-managed entry stops setup.
 
+### Tracked tool templates
+
+A project can track shared per-tool defaults in
+`.devkit/profile/tool-templates/<tool-id>/`. DevKit never creates, modifies,
+deletes or commits template files, and `init` creates no template directory;
+the team authors the tree and commits it to the project DevKit repository like
+any other profile file. `.devkit/profile/tools/<tool-id>/` stays the ignored
+local overlay.
+
+Every setup, including `-DryRun`, validates all template trees before changing
+any file and refuses with exit `4` when a tree contains:
+
+- an entry directly under `profile/tool-templates/` that is not a registered
+  tool id (including disabled tools that are not in the registry),
+- a link target that is absolute, contains `..`, escapes the project or
+  resolves into a reserved managed path (`.devkit/generated`,
+  `.devkit/engine`, `.devkit/backups`, `.devkit/mounts`, `.devkit/sync`,
+  `.devkit/reports`, `.devkit/state.json` or `.devkit/config.local.json`),
+- a secret-like file or directory name,
+- private-key blocks, known provider token formats, Bearer or JWT tokens, or a
+  sensitive key/value assignment with a non-placeholder value (`$NAME`,
+  `${NAME}`, `{{...}}`, `<...>`, `your-*`, `example*`, `changeme`, `redacted`
+  and `xxxx*` placeholders are accepted),
+- an absolute Windows, UNC or POSIX path, a `~` home path or a `..` traversal
+  segment in text or JSON string values, or
+- a `skills` directory; shared skills belong in `.devkit/profile/skills/`.
+
+`validate` checks the same trees and fails with exit `2`.
+
+Setup resolves each tool layer by layer. The OpenCode config starts from the
+engine template, then the tracked template `opencode.json`, then the local
+overlay `opencode.json`: non-permission properties override earlier layers, the
+`permissions` array comes from the most specific layer that supplies one (local,
+then template, then engine), missing engine and private-data rules are appended,
+exact duplicates collapse and `default_agent` stays `project-devkit`. Arrays are
+never unioned across layers. Copy-adapter configs are copied verbatim: local
+overlay first, then tracked template, then engine template.
+
+Template agents are additive after the canonical generated agents and neutral
+OpenCode-only profile agents. New IDs are added; byte-identical duplicates
+collapse to the earlier source; different content for an existing ID stops
+setup with exit `4`. Local overlay agents follow the same rule against tracked
+templates, so an overlay cannot silently replace a template definition.
+Arbitrary top-level template entries are consumed before local entries; a local
+entry with the same name and identical kind and content collapses to the
+template source, and a same-name entry with different kind or content stops
+setup with exit `4`. A disabled tool consumes nothing, but its template tree is
+still validated.
+
 ## `validate`
 
 Checks the config, runtime payload, generated files, links, Git excludes,
@@ -240,6 +289,9 @@ Validation fails when:
   overlays contain conflicting agent or skill IDs.
 - An overlay agent, config or arbitrary entry is missing or stale, or the
   local-only `profile/tools/` tree is tracked.
+- A tracked tool template under `.devkit/profile/tool-templates/` contains a
+  refused path, link target, secret-like name or content, an unknown tool ID or
+  a `skills` directory.
 - A generated OpenCode config is missing the default agent, the `.env` deny or
   the private-data permission rules.
 - A mandatory skill is missing, has drift, or is not in the expected state.
@@ -548,8 +600,10 @@ Both actions first write a local snapshot to temporary staging. The snapshot
 records local tool overlays (`profile/tools/`), `config.local.json`,
 `reports/git.log`, and mount and recorded collected-source link definitions
 without local values. External dataset content is never followed, enumerated or
-copied. On success the snapshot is promoted to `.devkit/backups/sync-<id>/`
-with `manifest.json`.
+copied. Tracked tool templates are not snapshotted; reset restores them with
+the rest of the private repository history, while `-PreserveLocal` restores the
+ignored overlays. On success the snapshot is promoted to
+`.devkit/backups/sync-<id>/` with `manifest.json`.
 
 `reset` hard-resets only the selected repositories: `product`, `devkit`, or the
 configured children, product and private repository for `workspace` in that
@@ -724,8 +778,9 @@ The source is `DEVKIT_RUNTIME_ROOT` when set, otherwise the installed runtime at
 `<drive>:\roms\devkit`. A same-version source is a no-op. An older source is
 refused unless `-Force` is passed. A newer source is staged in
 `.devkit/engine.new`, activated as `.devkit/engine`, and followed by the new
-engine's `setup -SkipValidate`. If setup fails, the previous engine and config
-version are restored.
+engine's `setup -SkipValidate`. Setup resolves and validates tracked tool
+templates, so an invalid template tree fails the update before any generated
+content changes, and the previous engine and config version are restored.
 
 Project state (`config.json`, `private/`, `skills/`, `reports/`, `profile/`) is
 not overwritten by the engine swap. `update` takes no `-Approve` flag; an agent

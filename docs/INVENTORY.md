@@ -68,7 +68,8 @@ strict live-state check is required.
 | `unclassified` | Tracking intent or actual state requires review; do not publish silently |
 
 Management classes distinguish source, generated, collected, local overlays,
-runtime artifacts, backups, mounts, audit data and temporary files. Hashing is
+tracked tool templates, runtime artifacts, backups, mounts, audit data and
+temporary files. Hashing is
 used for source-like files where integrity matters. Generated, runtime, backup,
 state and audit data use a volatile/no-hash policy. Links store targets rather
 than following them to hash external content.

@@ -401,13 +401,13 @@ function Assert-DevKitGeneratedToolContent {
     $ExpectedTopLevel[[string]$Tool.agentDirectory] = $true
     $ExpectedTopLevel[[string]$Tool.skillDirectory] = $true
     $ExpectedTopLevel[([string]$Tool.configTarget -split '/')[0]] = $true
-    foreach ($Entry in @(Get-DevKitToolOverlayEntries -Tool $Tool)) {
+    foreach ($Entry in @(Get-DevKitToolEntries -Tool $Tool)) {
         $TargetPath = Join-Path $Tool.GeneratedPath $Entry.Name
         if ($Entry.Kind -eq 'Directory') {
-            Assert-DevKitManagedDirectoryTree -Path $TargetPath -ExpectedPath $Entry.SourcePath -Label "$($Tool.id) overlay $($Entry.Name)"
+            Assert-DevKitManagedDirectoryTree -Path $TargetPath -ExpectedPath $Entry.SourcePath -Label "$($Tool.id) tool entry $($Entry.Name)"
         }
         else {
-            Assert-DevKitManagedFile -Path $TargetPath -ExpectedPath $Entry.SourcePath -Label "$($Tool.id) overlay $($Entry.Name)"
+            Assert-DevKitManagedFile -Path $TargetPath -ExpectedPath $Entry.SourcePath -Label "$($Tool.id) tool entry $($Entry.Name)"
         }
         $ExpectedTopLevel[$Entry.Name] = $true
     }

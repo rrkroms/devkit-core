@@ -347,6 +347,26 @@ not contribute.
 generated output. Setup ignores it through `/profile/tools/` and never commits
 it. See `docs/COMMANDS.md` for the explicit `-Force` real-folder migration.
 
+A project can also track shared per-tool defaults in
+`.devkit/profile/tool-templates/<tool-id>/`. Template trees are optional,
+tracked by the project DevKit repository and never created, modified or
+committed by DevKit commands; the team authors and commits them like any other
+profile file. Setup resolves the OpenCode config from engine defaults, then the
+tracked template, then the local overlay: non-permission properties override
+earlier layers, the `permissions` array comes from the most specific layer that
+supplies one (local, then template, then engine), missing engine and
+private-data rules are appended, exact duplicates collapse and `default_agent`
+stays `project-devkit`. Copy-adapter configs are copied verbatim: local overlay
+first, then tracked template, then engine template. Template agents and
+arbitrary entries are additive: new IDs are generated, byte-identical
+duplicates collapse to the earlier source, and different content for an
+existing ID stops setup with exit `4`. Templates cannot define `skills`;
+shared skills belong in `.devkit/profile/skills/`. A disabled tool does not
+consume its template, but its template tree is still validated. Setup and
+validate refuse tracked template trees with absolute or `..` paths, links that
+escape the project or target reserved managed paths, secret-like names or
+content, or unknown tool IDs.
+
 ### Project DevKit repository
 
 `.devkit` is always its own Git repository. The engine writes
@@ -371,7 +391,8 @@ The repository tracks `config.json`, `profile/` except `profile/tools/`,
 `private/`, `skills/lock.json`, local `*.md` reports and `.gitignore`. Installed
 skill content under `skills/<id>/` and local tool overlays under
 `profile/tools/` are ignored. Installed skills are reproducible; overlays are
-persistent user input. The parent project
+persistent user input. Tracked tool templates under `profile/tool-templates/`
+are persistent shared input the team commits deliberately. The parent project
 excludes `/.devkit` as a whole through `.git/info/exclude`. DevKit never adds
 `.devkit` content to a tracked `.gitignore` in the parent.
 

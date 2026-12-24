@@ -136,7 +136,9 @@ edits the config first.
    explicit `-Force` migration into `.devkit/profile/tools/<id>/`; without it,
    setup stops before any change and prints the migration command.
    `-NoToolMigration` skips that refusal and leaves real tool folders
-   untouched.
+   untouched. Tracked tool templates under `.devkit/profile/tool-templates/`
+   are validated for refused paths, links, names and content before any file
+   changes.
 3. Install every `mandatory` skill from the engine catalogue.
 4. Ensure `.devkit` is a valid Git repository and restore its `.gitignore`.
 5. Create the workspace root when configured.
@@ -155,10 +157,11 @@ edits the config first.
     with byte-identical duplicates; conflicting content stops before the tree is
     cleared. Disabled overlays do not contribute.
 11. Generate each enabled `.devkit/generated/tools/<id>/` from the registry:
-    named config adapter, canonical and tool-scoped overlay agents, arbitrary
-    overlay entries, and one link or verified copy of the shared skills tree.
-    Validate the replacement, verify a temporary root link, move the original
-    into the backup and activate the link.
+    named config adapter (engine defaults, then the tracked tool template, then
+    the local overlay), canonical, tracked-template and tool-scoped overlay
+    agents, tracked-template and overlay entries, and one link or verified copy
+    of the shared skills tree. Validate the replacement, verify a temporary
+    root link, move the original into the backup and activate the link.
 12. Write `.devkit/generated/tools.json` as output only, then link the generated
     files and tool directories into the workspace root. A root link already
     resolving inside `.devkit/generated/` is retargeted without `-Force`; other
@@ -336,6 +339,7 @@ pins implicitly, merges, cherry-picks, rebases or rewrites history.
 │   ├── agents/             # optional neutral agents, OpenCode-only
 │   ├── skills/             # optional neutral project skills
 │   ├── repos/<id>/AGENTS.md
+│   ├── tool-templates/<id>/ # tracked shared tool templates
 │   └── tools/<id>/         # ignored local-only tool overlays
 ├── private/                # tracked private project data
 ├── skills/                 # installed catalog skills
@@ -384,6 +388,14 @@ Nested overlay agent directories are preserved but not linked for discovery.
 Other overlay entries, such as `command/` or `plugins/`, are linked into the
 owning generated tool folder. The overlay is local-only and ignored through
 `/profile/tools/`; it is never staged or committed by setup.
+
+Tracked tool templates under `.devkit/profile/tool-templates/<id>/` are the
+tracked counterpart of the overlay. Setup layers them between engine defaults
+and local overlays, validates every tree up front, and refuses unknown tool
+IDs, absolute or traversing paths, links out of the project or into reserved
+managed paths, and secret-like names or content. Templates never define
+`skills`, and a disabled tool consumes nothing. Promoting an overlay into a
+template stays a manual reviewed copy.
 
 `templates/tools.json` is the packaged source of tool structure;
 `.devkit/generated/tools.json` is disposable output and never drives generation.
@@ -562,6 +574,9 @@ without running `setup`.
 ## Safety boundaries
 
 - The engine never stores secret values.
+- Tool templates are tracked private input: the engine never creates, modifies,
+  deletes or commits them, and refuses to consume a template tree with
+  secret-like names or content or unsafe paths or links.
 - The engine never copies datasets.
 - The engine never executes uploaded content or project binaries.
 - The engine refuses to replace tracked or non-link paths without `-Force`.
