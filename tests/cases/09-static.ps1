@@ -15,6 +15,9 @@
     Write-Check -Condition ($SourceHelp.Output.Contains('-Name <branch>')) -Message 'source help shows the sync branch name option'
     Write-Check -Condition ($SourceHelp.Output.Contains('-From <commit>')) -Message 'source help shows the sync branch source option'
     Write-Check -Condition ($SourceHelp.Output.Contains('-NoToolMigration')) -Message 'source help shows the setup migration skip'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-ProductCommit <commit>')) -Message 'source help shows the sync merge product commit option'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-DevkitCommit <commit>')) -Message 'source help shows the sync merge devkit commit option'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-ChildCommit <id>=<commit>')) -Message 'source help shows the sync merge child commit option'
 
     $SourceGatewayHelp = Invoke-DevKitScript -ScriptPath (Join-Path $DevKitRoot 'devkit-git.ps1') -Arguments @('--devkit-help')
     Write-Check -Condition ($SourceGatewayHelp.ExitCode -eq 0) -Message 'source gateway help exits 0'
@@ -70,6 +73,11 @@
     Write-Check -Condition ($DocText.Contains('.devkit/backups/sync-commit-<id>/')) -Message 'docs document retained commit rollback backups'
     Write-Check -Condition ($DocText.Contains('devkit sync -SyncAction branch')) -Message 'docs document sync branch actions'
     Write-Check -Condition ($DocText.Contains('operation=branch')) -Message 'docs document branch metadata'
+    Write-Check -Condition ($DocText.Contains('devkit sync -SyncAction merge')) -Message 'docs document coordinated merge'
+    Write-Check -Condition ($DocText.Contains('operation=merge')) -Message 'docs document merge metadata'
+    Write-Check -Condition ($DocText.Contains('operation=cherry-pick')) -Message 'docs document cherry-pick metadata'
+    Write-Check -Condition ($DocText.Contains('.devkit/backups/sync-merge-<id>/')) -Message 'docs document retained merge rollback backups'
+    Write-Check -Condition ($DocText.Contains('-ChildCommit <id>=<sha>')) -Message 'docs document the child commit option form'
 
     $SourceToolRegistryPath = Join-Path $DevKitRoot 'templates/tools.json'
     Assert-Path -Path $SourceToolRegistryPath -Label 'source tool registry'

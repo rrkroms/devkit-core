@@ -319,12 +319,43 @@ state. On failure after mutation begins, created branches are removed or the
 previous symbolic ref and tree are restored in reverse order with expected-old
 checks, metadata stays unchanged and the exact partial state is reported.
 
+For approved `merge` or `cherry-pick`, step 5 instead requires an explicit
+`-Scope` plus one full 40-character local source commit per affected
+repository: `-ProductCommit`, `-DevkitCommit` and optional
+`-ChildCommit <id>=<sha>` entries for workspace scope, with no `-To`,
+`-Message` or `-PreserveLocal`. Scope must match the linkage recorded by the
+latest checkpoint (`commits` from a commit checkpoint, `affected` from a
+merge/cherry-pick checkpoint); missing, ambiguous or mismatched linkage
+refuses with exit `4`. Every source must resolve locally to that exact commit
+and be an ancestor of the repository HEAD or reachable from a local branch or
+tag. The read-only plan lists action, scope, sources, checkpoint and each
+affected repository's role, kind, branch, HEAD and source; missing approval
+exits `3`. Preflight refuses dirty tracked worktrees, in-progress operations,
+detached or unresolved HEADs, ambiguous identities, existing submodule pin
+drift and a missing checkpoint. The operation lock rebuilds and compares the
+whole plan before mutation; a concurrent change exits `4` with no files
+changed. Affected repositories run `git merge` or `git cherry-pick` with
+prompts, editors, hooks and signing disabled and the repository's configured
+`core.autocrlf` honored for worktree writes, in configured-child, product,
+private order. Any conflict stops everything: in-progress operations are
+aborted in every touched repository and every affected ref, saved index and
+tracked worktree is restored in reverse order with expected-value checks;
+nothing is auto-resolved and no side is left committed while another is
+conflicted. Only after every affected operation succeeds does DevKit append a
+schema 1 checkpoint with `operation=merge` or `operation=cherry-pick`, the
+scope, the ordered `target` and an `affected` array, then verify `paired` or
+`pin-drift`. An incomplete rollback names each repository's ref, index,
+worktree and verification state, the metadata state and the retained backup
+under `.devkit/backups/sync-merge-<id>/` (or `sync-cherry-pick-<id>/`) with
+`rollback.txt`.
+
 Status, adoption, approved commits and approved branch switches write only
 approved private metadata and the selected branch refs of an approved
 operation; branch create writes only the new local branch refs. Approved scoped
 reset/uncommit and branch switches move only the named branch refs after local
-preservation or preflight checks. Sync never contacts remotes, moves submodule
-pins implicitly, merges, cherry-picks, rebases or rewrites history.
+preservation or preflight checks. Approved merges and cherry-picks move only
+affected branch refs through Git's own merge machinery. Sync never contacts
+remotes, moves submodule pins implicitly, rebases or rewrites history.
 
 ## Generated layer
 

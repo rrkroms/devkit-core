@@ -381,6 +381,49 @@ and `-Scope`, with no defaults. Review the read-only plan printed without
   `Rollback incomplete`. Inspect the reported repositories and retry only after
   confirming state.
 
+## Sync merge or cherry-pick fails
+
+`devkit sync -SyncAction merge` and `cherry-pick` apply one approved local
+source commit per affected repository. Review the read-only plan printed
+without `-Approve`; missing approval exits `3` with no files changed.
+
+- `Pass -Scope ...` or `scope ... requires -ProductCommit/-DevkitCommit` means
+  the arguments do not match the action form: product scope takes only
+  `-ProductCommit`, devkit scope only `-DevkitCommit`, workspace scope both,
+  plus `-ChildCommit <id>=<sha>` for each configured child that the latest
+  checkpoint recorded as affected. Multiple children are comma separated.
+- `refuses ambiguous repository linkage` or `scope ... must match the affected
+  repositories recorded by the latest checkpoint` means the latest checkpoint
+  does not link the requested repositories. Commit or record the current state
+  first; a `commit` checkpoint contributes `commits`, a merge/cherry-pick
+  checkpoint contributes `affected`, and both lists at once are refused.
+- `source commit is not available locally`, `is not an ancestor ... and is not
+  reachable from a local branch or tag` or `does not resolve to the requested
+  commit` mean the supplied commit is missing, dangling or remote-only. Fetch
+  it yourself with normal Git first; DevKit never contacts remotes or accepts
+  remote-only sources.
+- `clean tracked worktrees`, `no merge, rebase, cherry-pick or revert in
+  progress`, `attached Git branches`, `found ambiguous repository identities`,
+  `existing submodule pin drift` and `requires an existing sync metadata
+  checkpoint` are preflight refusals with exit `4`. Commit or stash changes,
+  finish the Git operation, reattach branches, fix duplicate IDs, align pins
+  and adopt state first.
+- `Merge failed in repository '<id>' for source commit` followed by
+  `Rollback completed` means a conflict or failure stopped the run; every
+  touched repository was restored to the verified pre-operation state, in
+  progress markers were aborted and metadata is unchanged. Resolve the conflict
+  with normal Git in the source branch first, then retry. DevKit never
+  auto-resolves conflicts and never leaves one side committed.
+- `Rollback incomplete` names each repository with its ref/index/worktree/
+  verification state, the metadata state and the retained backup under
+  `.devkit/backups/sync-merge-<id>/` (or `sync-cherry-pick-<id>/`) with
+  `rollback.txt`. Inspect that report, repair the named repositories and only
+  then remove the retained backup.
+- `Another sync operation is active or left a lock` or `changed ... while
+  acquiring the operation lock` means `.devkit/sync/operation.lock` exists or
+  the workspace or checkpoint changed under the lock. No files were changed;
+  review status and retry.
+
 ## Mandatory skill is not ready or has drift
 
 ```text

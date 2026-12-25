@@ -249,10 +249,11 @@ function New-DevKitSyncMetadataCommit {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]$Workspace,
-        [ValidateSet('adopt', 'reset', 'uncommit', 'commit', 'branch')][string]$Operation = 'adopt',
+        [ValidateSet('adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick')][string]$Operation = 'adopt',
         [AllowEmptyString()][string]$Scope = '',
         [AllowEmptyString()][string]$Target = '',
         [object[]]$Commits = @(),
+        [object[]]$Affected = @(),
         [hashtable]$Tracking = $null
     )
 
@@ -282,6 +283,16 @@ function New-DevKitSyncMetadataCommit {
                 id       = [string]$_.id
                 previous = [string]$_.previous
                 head     = [string]$_.head
+            }
+        })
+    }
+    if ($Operation -in @('merge', 'cherry-pick')) {
+        $Fields.affected = @($Affected | ForEach-Object {
+            [pscustomobject][ordered]@{
+                id       = [string]$_.id
+                previous = [string]$_.previous
+                head     = [string]$_.head
+                source   = [string]$_.source
             }
         })
     }
@@ -425,7 +436,7 @@ function Invoke-DevKitSync {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch')][string]$SyncAction,
+        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick')][string]$SyncAction,
         [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')][string]$Scope = '',
         [string]$To = '',
         [switch]$PreserveLocal,
@@ -433,8 +444,19 @@ function Invoke-DevKitSync {
         [AllowEmptyString()][ValidateSet('', 'create', 'switch')][string]$BranchAction = '',
         [AllowEmptyString()][string]$Name = '',
         [AllowEmptyString()][string]$From = '',
+        [AllowEmptyString()][string]$ProductCommit = '',
+        [AllowEmptyString()][string]$DevkitCommit = '',
+        [AllowEmptyCollection()][string[]]$ChildCommit = @(),
         [switch]$Approve
     )
+
+    $ChildCommitValues = @($ChildCommit | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($SyncAction -notin @('merge', 'cherry-pick') -and
+        (-not [string]::IsNullOrWhiteSpace($ProductCommit) -or
+            -not [string]::IsNullOrWhiteSpace($DevkitCommit) -or
+            $ChildCommitValues.Count -gt 0)) {
+        throw 'Merge and cherry-pick commit options require -SyncAction merge or cherry-pick.'
+    }
 
     if ($SyncAction -ne 'branch' -and
         (-not [string]::IsNullOrWhiteSpace($BranchAction) -or
@@ -490,6 +512,59 @@ function Invoke-DevKitSync {
             throw (New-DevKitExitException -ExitCode 3 -Message 'Commit requires -Approve. Review the plan and rerun with -Approve.')
         }
         Invoke-DevKitSyncCommit -Plan $Plan
+        return
+    }
+
+    if ($SyncAction -in @('merge', 'cherry-pick')) {
+        $ActionLabel = Get-DevKitSyncMergeActionName -Action $SyncAction
+        if ([string]::IsNullOrWhiteSpace($Scope)) {
+            throw "Pass -Scope product, devkit or workspace for $($SyncAction)."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($To)) {
+            throw "$ActionLabel does not accept -To."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Message)) {
+            throw "$ActionLabel does not accept -Message."
+        }
+        if ($PreserveLocal) {
+            throw "$ActionLabel does not accept -PreserveLocal; it creates no local snapshot."
+        }
+        if ($Scope -eq 'product') {
+            if ([string]::IsNullOrWhiteSpace($ProductCommit)) {
+                throw "$ActionLabel scope product requires -ProductCommit."
+            }
+            if (-not [string]::IsNullOrWhiteSpace($DevkitCommit)) {
+                throw "$ActionLabel scope product does not accept -DevkitCommit."
+            }
+            if ($ChildCommitValues.Count -gt 0) {
+                throw "$ActionLabel scope product does not accept -ChildCommit."
+            }
+        }
+        elseif ($Scope -eq 'devkit') {
+            if ([string]::IsNullOrWhiteSpace($DevkitCommit)) {
+                throw "$ActionLabel scope devkit requires -DevkitCommit."
+            }
+            if (-not [string]::IsNullOrWhiteSpace($ProductCommit)) {
+                throw "$ActionLabel scope devkit does not accept -ProductCommit."
+            }
+            if ($ChildCommitValues.Count -gt 0) {
+                throw "$ActionLabel scope devkit does not accept -ChildCommit."
+            }
+        }
+        else {
+            if ([string]::IsNullOrWhiteSpace($ProductCommit)) {
+                throw "$ActionLabel scope workspace requires -ProductCommit."
+            }
+            if ([string]::IsNullOrWhiteSpace($DevkitCommit)) {
+                throw "$ActionLabel scope workspace requires -DevkitCommit."
+            }
+        }
+        $Plan = Get-DevKitSyncMergePlan -ProjectRoot $ProjectRoot -SyncAction $SyncAction -Scope $Scope -ProductCommit $ProductCommit -DevkitCommit $DevkitCommit -ChildCommit $ChildCommitValues
+        if (-not $Approve) {
+            Show-DevKitSyncMergePlan -Plan $Plan
+            throw (New-DevKitExitException -ExitCode 3 -Message "$ActionLabel requires -Approve. Review the plan and rerun with -Approve.")
+        }
+        Invoke-DevKitSyncMerge -Plan $Plan
         return
     }
 

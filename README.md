@@ -24,9 +24,10 @@ the installed runtime is the default and a project may opt into a portable copy.
   the original path back: a file link for a file, one entry-folder junction for
   a directory. Destructive prune and restore stay separate approved actions.
 - Maintains a schema 3 private-data inventory and read-only workspace sync
-  status. Approved adoption records private checkpoints, and explicitly scoped,
+  status. Approved adoption records private checkpoints, explicitly scoped,
   approved reset or uncommit restores recorded targets with local preservation
-  and rollback.
+  and rollback, and approved coordinated merges and cherry-picks apply local
+  source commits with fail-closed conflict recovery.
 - Installs catalogued skills from Git at pinned full commit SHAs into
   `.devkit/skills` and records them in `skills/lock.json`.
 - Validates links, folder targets, Git excludes, the project DevKit repository
@@ -89,7 +90,7 @@ when `-EngineMode portable` is not requested. The parent project excludes
 | `devkit git` | Run a policy-checked Git command against `.devkit` |
 | `devkit private` | Collect, verify, prune, restore or list private project data |
 | `devkit inventory` | Scan, list, check or explicitly register private and local-only inventory entries |
-| `devkit sync` | Inspect workspace state, adopt a checkpoint, run an approved scoped reset/uncommit, create approved selective commits or create and switch approved local branches |
+| `devkit sync` | Inspect workspace state, adopt a checkpoint, run an approved scoped reset/uncommit, create approved selective commits, create and switch approved local branches or apply approved coordinated merges and cherry-picks |
 | `devkit skills` | List, add, remove or check catalogued skills |
 | `devkit update` | Update a portable engine from the system runtime |
 | `devkit report` | Write, list or send a sanitized maintainer report |
@@ -217,9 +218,10 @@ table.
   write only approved private sync metadata and selected local branch refs of an
   approved operation; branch create writes no metadata. Approved scoped
   reset/uncommit and branch switches move only the named local branch refs after
-  local preservation or preflight checks, run no hooks, keep rollback data and
-  never contact remotes, delete unrelated branches, align submodule pins
-  implicitly or rewrite history.
+  local preservation or preflight checks, and approved merges and cherry-picks
+  move only affected branch refs through Git's own merge machinery. All of them
+  run no hooks, keep rollback data and never contact remotes, delete unrelated
+  branches, align submodule pins implicitly or rewrite history.
 - It refuses to replace tracked paths.
 - It backs up existing paths under the project's `.devkit/backups/` before
   `-Force` replacement.

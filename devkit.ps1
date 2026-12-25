@@ -54,7 +54,7 @@ param(
     [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')]
     [string]$InventoryTracking = 'devkit-ignored',
 
-    [ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch')]
+    [ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick')]
     [string]$SyncAction = 'status',
 
     [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')]
@@ -73,6 +73,15 @@ param(
 
     [AllowEmptyString()]
     [string]$From = '',
+
+    [AllowEmptyString()]
+    [string]$ProductCommit = '',
+
+    [AllowEmptyString()]
+    [string]$DevkitCommit = '',
+
+    [AllowEmptyCollection()]
+    [string[]]$ChildCommit = @(),
 
     [switch]$PreserveLocal,
 
@@ -129,7 +138,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit private  -Path <project> -PrivateAction <action> [options]'
     Write-Host '  devkit inventory -Path <project> [-InventoryAction scan|list|status|verify|register] [-InventoryPath <path> [-InventoryTracking <class>]]'
-    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt|reset|uncommit|commit|branch] [options]'
+    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt|reset|uncommit|commit|branch|merge|cherry-pick] [options]'
     Write-Host '  devkit skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
     Write-Host '  devkit update   -Path <project> [-Force]'
     Write-Host '  devkit report   -Path <project> [-ReportAction write|send|list] [options]'
@@ -179,18 +188,22 @@ function Show-DevKitHelp {
     Write-Host '  scan updates .devkit/private/manifest.json; it does not commit.'
     Write-Host ''
     Write-Host 'Workspace sync:'
-    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit | commit | branch'
-    Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit/branch)'
+    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit | commit | branch | merge | cherry-pick'
+    Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit/branch/merge/cherry-pick)'
     Write-Host '  -To <commit>               Full 40-character commit id or workspace checkpoint id'
     Write-Host '  -Message <message>         Required non-empty commit message for commit (never stored)'
     Write-Host '  -BranchAction <action>     create | switch (required for branch)'
     Write-Host '  -Name <branch>             Local branch name for branch (check-ref-format valid)'
     Write-Host '  -From <commit>             Full 40-character local source commit for branch create'
+    Write-Host '  -ProductCommit <commit>    Full 40-character local source commit for product/workspace merge or cherry-pick'
+    Write-Host '  -DevkitCommit <commit>     Full 40-character local source commit for devkit/workspace merge or cherry-pick'
+    Write-Host '  -ChildCommit <id>=<commit> Affected child source commit for workspace merge or cherry-pick (comma separated allowed)'
     Write-Host '  -PreserveLocal             Snapshot local overlays, config, audit and mount links'
-    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit/commit/branch after review'
+    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit/commit/branch/merge/cherry-pick after review'
     Write-Host '  Commit selects staged changes only, uses the shared message and moves no pin.'
     Write-Host '  Reset runs setup and validation; uncommit leaves staged changes. No remote or pin moves.'
     Write-Host '  Branch creates or switches local branches without hooks, reset, force or remote contact.'
+    Write-Host '  Merge and cherry-pick match the latest checkpoint linkage, stop on conflicts and restore every affected repository.'
     Write-Host ''
     Write-Host 'Skills:'
     Write-Host '  -SkillAction <action>      list (default) | add | remove | status'
@@ -480,6 +493,9 @@ try {
             }
             if ($Scope) { $SyncArguments.Scope = $Scope }
             if ($To) { $SyncArguments.To = $To }
+            if ($ProductCommit) { $SyncArguments.ProductCommit = $ProductCommit }
+            if ($DevkitCommit) { $SyncArguments.DevkitCommit = $DevkitCommit }
+            if (@($ChildCommit).Count -gt 0) { $SyncArguments.ChildCommit = @($ChildCommit | ForEach-Object { [string]$_ }) }
             Invoke-DevKitSync @SyncArguments
         }
         'skills' {

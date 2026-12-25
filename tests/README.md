@@ -13,7 +13,7 @@ Run only the suite that matches the change while iterating:
 | `Schema` | Schema matrix, payload enumeration, command rename | Config schema or payload |
 | `Git` | Git gateway, recovery, tracked paths, multi-repo | Gateway or repository policy |
 | `Private` | Collect, prune, restore, caps, links, rollback, inventory and registration | Private data |
-| `Sync` | Status, adoption, scoped reset/uncommit, selective commit gates, local branch create/switch, workspace checkpoints, snapshots, mount links, submodule pins and rollback | Workspace sync |
+| `Sync` | Status, adoption, scoped reset/uncommit, selective commit gates, local branch create/switch, coordinated merge/cherry-pick with fail-closed recovery, workspace checkpoints, snapshots, mount links, submodule pins and rollback | Workspace sync |
 | `Templates` | Tracked tool templates, local overlays, precedence, permission merging, agent and entry conflicts, validation refusals, reset preservation and portable update | Tool templates |
 | `Reports` | Local and remote report sending | Reports |
 | `Folders` | Managed folder links and Git excludes | Folders |

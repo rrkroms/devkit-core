@@ -477,9 +477,9 @@ operations.
 
 Inspects workspace state, adopts current state into a private checkpoint,
 performs an explicitly scoped reset or uncommit, creates approved selective
-coordinated commits, or creates and switches approved local branches. It never
-contacts remotes, aligns submodule pins implicitly, merges, cherry-picks,
-rebases or rewrites history.
+coordinated commits, creates and switches approved local branches, or applies
+approved coordinated merges and cherry-picks. It never contacts remotes,
+aligns submodule pins implicitly, rebases or rewrites history.
 
 ```powershell
 devkit sync -Path C:\dev\my-project -SyncAction status
@@ -490,19 +490,24 @@ devkit sync -Path C:\dev\my-project -SyncAction reset -Scope workspace -To <chec
 devkit sync -Path C:\dev\my-project -SyncAction commit -Message 'Update project files' -Approve
 devkit sync -Path C:\dev\my-project -SyncAction branch -BranchAction create -Name feature -Scope product -Approve
 devkit sync -Path C:\dev\my-project -SyncAction branch -BranchAction switch -Name feature -Scope workspace -Approve
+devkit sync -Path C:\dev\my-project -SyncAction merge -Scope product -ProductCommit <sha> -Approve
+devkit sync -Path C:\dev\my-project -SyncAction cherry-pick -Scope workspace -ProductCommit <sha> -DevkitCommit <sha> -Approve
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-SyncAction` | `status` | `status`, `adopt`, `reset`, `uncommit`, `commit` or `branch` |
-| `-Scope` | none | Required for `reset`/`uncommit`/`branch`: `product`, `devkit` or `workspace`; rejected by `commit` |
+| `-SyncAction` | `status` | `status`, `adopt`, `reset`, `uncommit`, `commit`, `branch`, `merge` or `cherry-pick` |
+| `-Scope` | none | Required for `reset`/`uncommit`/`branch`/`merge`/`cherry-pick`: `product`, `devkit` or `workspace`; rejected by `commit` |
 | `-To` | none | Required for `reset`/`uncommit`: full 40-character commit id or workspace checkpoint id |
 | `-Message` | none | Required non-empty message for `commit`; shared by every affected repository and never stored |
 | `-BranchAction` | none | Required for `branch`: `create` or `switch` |
 | `-Name` | none | Required for `branch`: local branch name |
 | `-From` | none | Optional full 40-character local commit id for `branch create`; rejected by `switch` |
-| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions; rejected by `commit` and `branch` |
-| `-Approve` | off | Approve adoption, reset, uncommit, commit or branch after review |
+| `-ProductCommit` | none | Required full 40-character local commit id for `merge`/`cherry-pick` scopes `product` and `workspace`; rejected otherwise |
+| `-DevkitCommit` | none | Required full 40-character local commit id for `merge`/`cherry-pick` scopes `devkit` and `workspace`; rejected otherwise |
+| `-ChildCommit` | none | Optional `<id>=<40-character commit id>` (comma separated) for `merge`/`cherry-pick` scope `workspace`; each id must be a configured child recorded as affected |
+| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions; rejected by `commit`, `branch`, `merge` and `cherry-pick` |
+| `-Approve` | off | Approve adoption, reset, uncommit, commit, branch, merge or cherry-pick after review |
 
 ### Read-only status
 
@@ -730,6 +735,72 @@ Missing approval exits `3`. Unsafe state, invalid, incomplete or unavailable
 target, failed setup or validation, concurrent change under the lock, commit
 refusal and rollback exit `4`. Other usage and config errors exit `1`.
 
+### Coordinated merge and cherry-pick
+
+`merge` and `cherry-pick` apply one approved local source commit per affected
+repository. Product scope takes only `-ProductCommit`, devkit scope takes only
+`-DevkitCommit`, and workspace scope requires both plus optional
+`-ChildCommit <id>=<sha>` entries (comma separated for multiple children).
+They accept no `-To`, `-Message` or `-PreserveLocal`, create no snapshot, do
+not reset worktrees, run no hooks, contact no remote and never resolve a
+conflict themselves. Without `-Approve`, DevKit validates the request
+read-only, prints the plan (action, scope, source commits, checkpoint,
+affected repository role/kind/branch/HEAD/source, metadata intent) and exits
+`3` before any write.
+
+Scope must match the repositories recorded by the latest checkpoint: a
+`commit` checkpoint contributes its `commits` entries, a `merge` or
+`cherry-pick` checkpoint contributes its `affected` entries. A checkpoint
+that records no linkage, records both lists, records a list under another
+operation, or names unknown or duplicate repository ids refuses with exit `4`.
+A product-only change has no private counterpart and a private-only change
+has no product counterpart, so a single-repo linkage refuses the other scope;
+workspace scope requires the linkage to include both product and devkit, and
+every `-ChildCommit` id must exactly equal a checkpoint-affected configured
+child (missing, extra or unknown ids refuse).
+
+Every supplied commit must be a full 40-character id (case-insensitive,
+normalized to lowercase) that resolves locally to that exact commit and is an
+ancestor of the repository HEAD or reachable from a local branch or tag;
+missing, dangling and remote-only sources refuse with exit `4`. Preflight
+refuses with exit `4` any dirty tracked worktree (submodule drift excluded and
+reported separately), merge/rebase/cherry-pick/revert in progress, detached or
+unresolved HEADs, ambiguous repository identities, existing submodule pin
+drift and a missing checkpoint, and it refuses a workspace mapping that is
+duplicated or has unresolved HEADs.
+
+Before mutation, DevKit acquires `.devkit/sync/operation.lock`, rebuilds and
+compares the full plan (checkpoint, repository mappings, branch targets,
+source commits and trees); any concurrent change exits `4` with no files
+changed. Affected repositories are applied in configured-child, product,
+private order with `git merge --no-edit --no-verify --no-gpg-sign --no-stat`
+or `git cherry-pick --no-edit --no-gpg-sign`; client-side hooks and signing
+programs are never executed, worktree writes use the repository's configured
+`core.autocrlf` like the user's own Git, and Git identity errors surface
+unchanged.
+
+On any conflict or failure after mutation begins, DevKit stops, aborts the
+in-progress merge or cherry-pick in every touched affected repository and
+restores every affected ref with expected-old/expected-new checks, every saved
+index and every tracked worktree to the verified pre-operation state, in
+reverse order. It never leaves one side committed while another is conflicted
+and never auto-resolves unrelated conflicts. Metadata is written only after
+every affected operation succeeds: a schema 1 checkpoint with
+`operation=merge` or `operation=cherry-pick`, the scope, `target` (the source
+commit, or `id=commit` in apply order for workspace scope) and an `affected`
+array of `id`, `previous`, `head` and `source` entries. Success verifies the
+resulting state (`paired`, or `pin-drift` when a child moved ahead of an
+existing root gitlink), prints each branch transition, the metadata commit and
+the state, and removes the transient staging and lock.
+
+An incomplete rollback reports `Rollback incomplete.`, names each repository
+with its ref/index/worktree/verification state and any in-progress markers,
+the metadata state, the errors and the retained backup under
+`.devkit/backups/sync-merge-<id>/` (or `sync-cherry-pick-<id>/`) with a
+`rollback.txt` report. Successful or completely rolled-back operations remove
+transient state. Missing approval exits `3`; usage errors exit `1`; safety,
+linkage, scope, source and recovery failures exit `4`.
+
 ## `skills`
 
 Lists, installs, removes or checks catalogued skills.
@@ -864,12 +935,13 @@ command.
 Git exit `5` when Git is not installed (missing runtime dependency). A missing
 approval or preservation gate exits `3` (`report send`, private
 `prune`/`restore`, non-paired `sync adopt`, scoped sync
-`reset`/`uncommit`, `sync commit` and `sync branch`), and a safety or policy
-refusal exits `4` (private-data rules, tracked-path and `-Force` guards,
-mandatory-skill removal, unsafe sync adoption states and unsafe or failed sync
-reset/uncommit/commit/branch states). Usage, config and environment errors
-remain `1`. The Git gateway passes through the Git exit code for any other
-result.
+`reset`/`uncommit`, `sync commit`, `sync branch` and sync
+`merge`/`cherry-pick`), and a safety or policy refusal exits `4` (private-data
+rules, tracked-path and `-Force` guards, mandatory-skill removal, unsafe sync
+adoption states and unsafe or failed sync
+reset/uncommit/commit/branch/merge/cherry-pick states). Usage, config and
+environment errors remain `1`. The Git gateway passes through the Git exit
+code for any other result.
 
 ## Typical workflow
 

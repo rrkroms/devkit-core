@@ -195,6 +195,33 @@
   now set `GIT_OPTIONAL_LOCKS=0` and sync reads staged and unstaged state
   through `git status --porcelain` instead of `git diff`, so read-only sync
   work never refreshes or rewrites a repository index.
+- Added approved coordinated merge and cherry-pick through
+  `devkit sync -SyncAction merge|cherry-pick -Scope product|devkit|workspace
+  -ProductCommit <sha> -DevkitCommit <sha> [-ChildCommit <id>=<sha>] -Approve`.
+  Scope must match the repositories recorded by the latest checkpoint linkage
+  (`commits` from a commit checkpoint, `affected` from a merge/cherry-pick
+  checkpoint); missing, ambiguous or mismatched linkage refuses with exit `4`.
+  Every source must be a full 40-character local commit that resolves exactly
+  and is an ancestor of the repository HEAD or reachable from a local branch or
+  tag; missing, dangling and remote-only sources refuse. Affected repositories
+  are applied in configured-child, product, private order with hooks, signing,
+  prompts and editors disabled, and worktree writes honor the repository's
+  configured `core.autocrlf` like the user's own Git (a forced
+  `core.autocrlf=false` merge would read a configured-CRLF worktree as locally
+  modified and could flip worktree line endings during rollback). Any conflict
+  stops everything: in-progress
+  operations are aborted in every touched repository and every affected ref,
+  saved index and tracked worktree is restored in reverse order with
+  expected-value checks; nothing is auto-resolved and no side is left committed
+  while another is conflicted. Only after every affected operation succeeds does
+  DevKit append `operation=merge` or `operation=cherry-pick` metadata with the
+  scope, ordered target and an `affected` array, verify `paired` or `pin-drift`
+  and remove transient state. An incomplete rollback names each repository's
+  ref/index/worktree/verification state, the metadata state and the retained
+  backup under `.devkit/backups/sync-merge-<id>/` (or `sync-cherry-pick-<id>/`)
+  with `rollback.txt`. No rebase, remote contact, pin movement, history rewrite
+  or automatic conflict resolution; a later `sync continue` workflow remains
+  separate and unimplemented.
 
 ## 0.3.0
 
