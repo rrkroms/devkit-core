@@ -226,3 +226,4 @@
 . (Join-Path $PSScriptRoot '12-sync-commit.ps1')
 . (Join-Path $PSScriptRoot '13-sync-branch.ps1')
 . (Join-Path $PSScriptRoot '15-sync-merge.ps1')
+. (Join-Path $PSScriptRoot '16-sync-remote.ps1')

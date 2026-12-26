@@ -98,7 +98,8 @@ function Assert-DevKitSyncMergeSourceCommit {
     param(
         [Parameter(Mandatory = $true)]$Repository,
         [Parameter(Mandatory = $true)][string]$Source,
-        [Parameter(Mandatory = $true)][string]$ActionLabel
+        [Parameter(Mandatory = $true)][string]$ActionLabel,
+        [AllowEmptyCollection()][string[]]$AllowedSourceRefs = @()
     )
 
     $Normalized = $Source.ToLowerInvariant()
@@ -129,10 +130,23 @@ function Assert-DevKitSyncMergeSourceCommit {
             break
         }
     }
-    if ([string]::IsNullOrWhiteSpace($RefName)) {
-        throw (New-DevKitExitException -ExitCode 4 -Message "$ActionLabel source commit '$Normalized' is not an ancestor of repository '$($Repository.id)' HEAD and is not reachable from a local branch or tag.")
+    if (-not [string]::IsNullOrWhiteSpace($RefName)) {
+        return $Normalized
     }
-    return $Normalized
+    foreach ($AllowedRef in @($AllowedSourceRefs)) {
+        if ([string]::IsNullOrWhiteSpace([string]$AllowedRef)) { continue }
+        $AllowedResolve = Invoke-DevKitScopedGit -RepositoryPath $Repository.path -Arguments @('rev-parse', '--verify', (([string]$AllowedRef) + '^{commit}'))
+        if ($AllowedResolve.ExitCode -ne 0) { continue }
+        $AllowedCommit = ([string]$AllowedResolve.Output | Select-Object -Last 1).Trim()
+        $AllowedAncestor = Invoke-DevKitScopedGit -RepositoryPath $Repository.path -Arguments @('merge-base', '--is-ancestor', $Normalized, $AllowedCommit)
+        if ($AllowedAncestor.ExitCode -eq 0) {
+            return $Normalized
+        }
+        if ($AllowedAncestor.ExitCode -ne 1) {
+            throw "$ActionLabel could not verify allowed source reachability for repository '$($Repository.id)'. $($AllowedAncestor.Output -join ' ')"
+        }
+    }
+    throw (New-DevKitExitException -ExitCode 4 -Message "$ActionLabel source commit '$Normalized' is not an ancestor of repository '$($Repository.id)' HEAD and is not reachable from a local branch or tag.")
 }
 
 function Get-DevKitSyncMergeCheckpointAffectedIds {
@@ -200,7 +214,8 @@ function Get-DevKitSyncMergePlan {
         [Parameter(Mandatory = $true)][ValidateSet('product', 'devkit', 'workspace')][string]$Scope,
         [AllowEmptyString()][string]$ProductCommit = '',
         [AllowEmptyString()][string]$DevkitCommit = '',
-        [AllowEmptyCollection()][string[]]$ChildCommit = @()
+        [AllowEmptyCollection()][string[]]$ChildCommit = @(),
+        [hashtable]$AllowedSourceRefs = @{}
     )
 
     $ActionLabel = Get-DevKitSyncMergeActionName -Action $SyncAction
@@ -333,7 +348,9 @@ function Get-DevKitSyncMergePlan {
         if (([string]$Status.kind) -notin @('git', 'submodule')) {
             throw (New-DevKitExitException -ExitCode 4 -Message "$ActionLabel requires a Git repository for '$Id'.")
         }
-        $Source = Assert-DevKitSyncMergeSourceCommit -Repository $Status -Source ([string]$SourceById[$Id]) -ActionLabel $ActionLabel
+        $AllowedForRepo = @()
+        if ($AllowedSourceRefs.ContainsKey([string]$Id)) { $AllowedForRepo = @($AllowedSourceRefs[[string]$Id]) }
+        $Source = Assert-DevKitSyncMergeSourceCommit -Repository $Status -Source ([string]$SourceById[$Id]) -ActionLabel $ActionLabel -AllowedSourceRefs $AllowedForRepo
         $TreeResult = Invoke-DevKitScopedGit -RepositoryPath $Status.path -Arguments @('rev-parse', 'HEAD^{tree}')
         if ($TreeResult.ExitCode -ne 0) {
             throw (New-DevKitExitException -ExitCode 4 -Message "Could not resolve the HEAD tree for repository '$Id'. $($TreeResult.Output -join ' ')")
@@ -371,6 +388,7 @@ function Get-DevKitSyncMergePlan {
         DevkitCommit = $DevkitCommit
         ChildCommits = @($ParsedChildren)
         Target       = $Target
+        AllowedSourceRefs = $AllowedSourceRefs
         Workspace    = $Workspace
         Checkpoint   = $Checkpoint
         Repositories = @($Repositories)
@@ -419,6 +437,21 @@ function Assert-DevKitSyncMergePlanUnchanged {
     $CurrentChildren = (@($CurrentPlan.ChildCommits | ForEach-Object { [string]$_.id + '=' + [string]$_.commit }) -join ',')
     if ($CurrentChildren -ne $InitialChildren) {
         throw (New-DevKitExitException -ExitCode 4 -Message "$ActionLabel plan child commits changed while acquiring the operation lock. $Suffix")
+    }
+    $InitialAllowed = @()
+    if ($null -ne $InitialPlan.PSObject.Properties['AllowedSourceRefs'] -and $null -ne $InitialPlan.AllowedSourceRefs) {
+        foreach ($Key in @($InitialPlan.AllowedSourceRefs.Keys | Sort-Object)) {
+            $InitialAllowed += ([string]$Key + '=' + (@($InitialPlan.AllowedSourceRefs[$Key]) -join ','))
+        }
+    }
+    $CurrentAllowed = @()
+    if ($null -ne $CurrentPlan.PSObject.Properties['AllowedSourceRefs'] -and $null -ne $CurrentPlan.AllowedSourceRefs) {
+        foreach ($Key in @($CurrentPlan.AllowedSourceRefs.Keys | Sort-Object)) {
+            $CurrentAllowed += ([string]$Key + '=' + (@($CurrentPlan.AllowedSourceRefs[$Key]) -join ','))
+        }
+    }
+    if (($InitialAllowed -join ';') -ne ($CurrentAllowed -join ';')) {
+        throw (New-DevKitExitException -ExitCode 4 -Message "$ActionLabel plan allowed source refs changed while acquiring the operation lock. $Suffix")
     }
     $InitialCommit = if ($null -eq $InitialPlan.Checkpoint) { '' } else { [string]$InitialPlan.Checkpoint.commit }
     $CurrentCommit = if ($null -eq $CurrentPlan.Checkpoint) { '' } else { [string]$CurrentPlan.Checkpoint.commit }
@@ -882,11 +915,20 @@ function Invoke-DevKitSyncMerge {
         [Parameter(Mandatory = $true, ParameterSetName = 'Direct')][ValidateSet('product', 'devkit', 'workspace')][string]$Scope,
         [AllowEmptyString()][string]$ProductCommit = '',
         [AllowEmptyString()][string]$DevkitCommit = '',
-        [AllowEmptyCollection()][string[]]$ChildCommit = @()
+        [AllowEmptyCollection()][string[]]$ChildCommit = @(),
+        [hashtable]$AllowedSourceRefs = @{},
+        [switch]$LockHeld,
+        [AllowEmptyString()][string]$DisplayAction = ''
     )
 
     if ($PSCmdlet.ParameterSetName -eq 'Direct') {
-        $Plan = Get-DevKitSyncMergePlan -ProjectRoot $ProjectRoot -SyncAction $SyncAction -Scope $Scope -ProductCommit $ProductCommit -DevkitCommit $DevkitCommit -ChildCommit $ChildCommit
+        $Plan = Get-DevKitSyncMergePlan -ProjectRoot $ProjectRoot -SyncAction $SyncAction -Scope $Scope -ProductCommit $ProductCommit -DevkitCommit $DevkitCommit -ChildCommit $ChildCommit -AllowedSourceRefs $AllowedSourceRefs
+    }
+    $AllowedSourceRefs = @{}
+    if ($null -ne $Plan.PSObject.Properties['AllowedSourceRefs'] -and $null -ne $Plan.AllowedSourceRefs) {
+        foreach ($Key in @($Plan.AllowedSourceRefs.Keys)) {
+            $AllowedSourceRefs[[string]$Key] = $Plan.AllowedSourceRefs[$Key]
+        }
     }
     $ProjectRoot = [string]$Plan.ProjectRoot
     $Action = [string]$Plan.Action
@@ -896,6 +938,7 @@ function Invoke-DevKitSyncMerge {
     $ChildCommitArgs = @($Plan.ChildCommits | ForEach-Object { [string]$_.id + '=' + [string]$_.commit })
     $PreviousCheckpoint = $Plan.Checkpoint
     $ActionLabel = Get-DevKitSyncMergeActionName -Action $Action
+    $DisplayLabel = if ([string]::IsNullOrWhiteSpace($DisplayAction)) { $ActionLabel } else { $DisplayAction }
     $OperationId = [guid]::NewGuid().ToString('N')
     $TransientRoot = Join-Path $ProjectRoot ('.devkit/sync/' + $Action + '-' + $OperationId)
     $BackupRoot = Join-Path $ProjectRoot ('.devkit/backups/sync-' + $Action + '-' + $OperationId)
@@ -913,9 +956,11 @@ function Invoke-DevKitSyncMerge {
     $Phase = 'lock'
 
     try {
-        $Lock = Enter-DevKitSyncOperationLock -ProjectRoot $ProjectRoot
+        if (-not $LockHeld) {
+            $Lock = Enter-DevKitSyncOperationLock -ProjectRoot $ProjectRoot
+        }
         $Phase = 'revalidate'
-        $LockedPlan = Get-DevKitSyncMergePlan -ProjectRoot $ProjectRoot -SyncAction $Action -Scope $Scope -ProductCommit $ProductCommit -DevkitCommit $DevkitCommit -ChildCommit $ChildCommitArgs
+        $LockedPlan = Get-DevKitSyncMergePlan -ProjectRoot $ProjectRoot -SyncAction $Action -Scope $Scope -ProductCommit $ProductCommit -DevkitCommit $DevkitCommit -ChildCommit $ChildCommitArgs -AllowedSourceRefs $AllowedSourceRefs
         Assert-DevKitSyncMergePlanUnchanged -InitialPlan $Plan -CurrentPlan $LockedPlan -Suffix 'No files were changed.'
         $Plan = $LockedPlan
         $PreviousCheckpoint = $LockedPlan.Checkpoint
@@ -1099,7 +1144,7 @@ function Invoke-DevKitSyncMerge {
         }
         $BackupPromoted = $true
 
-        Write-Host "$ActionLabel completed."
+        Write-Host "$DisplayLabel completed."
         foreach ($Entry in $Entries) {
             Write-Host ("  {0}  {1}  {2} -> {3}" -f $Entry.Id, $Entry.Branch, $Entry.OriginalHead, $Entry.NewHead)
         }
@@ -1125,7 +1170,7 @@ function Invoke-DevKitSyncMerge {
             if ($Original -match '(No files were changed\.|No repositories were changed\.)$') {
                 throw
             }
-            throw (New-DevKitExitException -ExitCode 4 -Message "$ActionLabel failed: $Original $Suffix")
+            throw (New-DevKitExitException -ExitCode 4 -Message "$DisplayLabel failed: $Original $Suffix")
         }
         $Rollback = Invoke-DevKitSyncMergeRollback `
             -ProjectRoot $ProjectRoot `
@@ -1139,7 +1184,7 @@ function Invoke-DevKitSyncMerge {
             -BackupRoot $BackupRoot `
             -InitialWorkspace $Plan.Workspace
         $BackupPromoted = [bool]$Rollback.BackupPromoted
-        throw (New-DevKitExitException -ExitCode 4 -Message "$ActionLabel failed: $Original $($Rollback.Text)")
+        throw (New-DevKitExitException -ExitCode 4 -Message "$DisplayLabel failed: $Original $($Rollback.Text)")
     }
     finally {
         if (-not $BackupPromoted -and (Test-Path -LiteralPath $TransientRoot)) {

@@ -397,8 +397,11 @@ excludes `/.devkit` as a whole through `.git/info/exclude`. DevKit never adds
 `.devkit` content to a tracked `.gitignore` in the parent.
 
 The repository starts without a remote. DevKit never configures one and never
-pushes; a remote added by the user is used only through the gateway and after
-approval.
+pushes implicitly; a remote added by the user is used through the gateway after
+approval or by an approved `devkit sync -SyncAction fetch|pull|push` that names
+it explicitly. Remote URLs with credentials, user information, control
+characters or disallowed transports are refused, displayed URLs are redacted
+and credentials are never stored.
 
 ## Placeholders
 

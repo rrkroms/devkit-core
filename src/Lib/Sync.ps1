@@ -436,7 +436,7 @@ function Invoke-DevKitSync {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick')][string]$SyncAction,
+        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick', 'fetch', 'pull', 'push')][string]$SyncAction,
         [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')][string]$Scope = '',
         [string]$To = '',
         [switch]$PreserveLocal,
@@ -447,10 +447,24 @@ function Invoke-DevKitSync {
         [AllowEmptyString()][string]$ProductCommit = '',
         [AllowEmptyString()][string]$DevkitCommit = '',
         [AllowEmptyCollection()][string[]]$ChildCommit = @(),
+        [AllowEmptyString()][string]$Remote = '',
+        [AllowEmptyString()][string]$Branch = '',
+        [AllowEmptyString()][string]$ProductRemote = '',
+        [AllowEmptyString()][string]$DevkitRemote = '',
+        [AllowEmptyCollection()][string[]]$ChildRemote = @(),
         [switch]$Approve
     )
 
     $ChildCommitValues = @($ChildCommit | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $ChildRemoteValues = @($ChildRemote | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $RemoteOptionUsed = (-not [string]::IsNullOrWhiteSpace($Remote)) -or
+        (-not [string]::IsNullOrWhiteSpace($Branch)) -or
+        (-not [string]::IsNullOrWhiteSpace($ProductRemote)) -or
+        (-not [string]::IsNullOrWhiteSpace($DevkitRemote)) -or
+        ($ChildRemoteValues.Count -gt 0)
+    if ($SyncAction -notin @('fetch', 'pull', 'push') -and $RemoteOptionUsed) {
+        throw 'Remote options require -SyncAction fetch, pull or push.'
+    }
     if ($SyncAction -notin @('merge', 'cherry-pick') -and
         (-not [string]::IsNullOrWhiteSpace($ProductCommit) -or
             -not [string]::IsNullOrWhiteSpace($DevkitCommit) -or
@@ -565,6 +579,43 @@ function Invoke-DevKitSync {
             throw (New-DevKitExitException -ExitCode 3 -Message "$ActionLabel requires -Approve. Review the plan and rerun with -Approve.")
         }
         Invoke-DevKitSyncMerge -Plan $Plan
+        return
+    }
+
+    if ($SyncAction -in @('fetch', 'pull', 'push')) {
+        $ActionLabel = Get-DevKitSyncRemoteActionName -Action $SyncAction
+        if ([string]::IsNullOrWhiteSpace($Scope)) {
+            throw "Pass -Scope product, devkit or workspace for $SyncAction."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($To)) {
+            throw "$ActionLabel does not accept -To."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Message)) {
+            throw "$ActionLabel does not accept -Message."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($BranchAction) -or -not [string]::IsNullOrWhiteSpace($Name) -or -not [string]::IsNullOrWhiteSpace($From)) {
+            throw "$ActionLabel does not accept branch creation or switch options."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ProductCommit) -or -not [string]::IsNullOrWhiteSpace($DevkitCommit) -or $ChildCommitValues.Count -gt 0) {
+            throw "$ActionLabel does not accept merge or commit source options."
+        }
+        if ($PreserveLocal) {
+            throw "$ActionLabel does not accept -PreserveLocal; it creates no local snapshot."
+        }
+        $Plan = Get-DevKitSyncRemotePlan `
+            -ProjectRoot $ProjectRoot `
+            -SyncAction $SyncAction `
+            -Scope $Scope `
+            -Remote $Remote `
+            -Branch $Branch `
+            -ProductRemote $ProductRemote `
+            -DevkitRemote $DevkitRemote `
+            -ChildRemote $ChildRemoteValues
+        if (-not $Approve) {
+            Show-DevKitSyncRemotePlan -Plan $Plan
+            throw (New-DevKitExitException -ExitCode 3 -Message "$ActionLabel requires -Approve. Review the plan and rerun with -Approve.")
+        }
+        Invoke-DevKitSyncRemote -Plan $Plan
         return
     }
 

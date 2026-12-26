@@ -349,13 +349,29 @@ worktree and verification state, the metadata state and the retained backup
 under `.devkit/backups/sync-merge-<id>/` (or `sync-cherry-pick-<id>/`) with
 `rollback.txt`.
 
+Approved coordinated fetch, pull and push use explicitly named configured
+remotes resolved from each repository's Git config without storing
+credentials. `fetch` lists remote heads and updates only
+`refs/remotes/<remote>/*` with `--no-tags --no-write-fetch-head
+--no-recurse-submodules`, reporting drift without merging. `pull` holds the
+operation lock across the fetch and the Phase 8 mapped merge, permits only
+the explicitly fetched remote-tracking refs as sources and records merge
+metadata with affected linkage only after all merges succeed. `push` requires
+paired state, dry-runs non-force updates first, then publishes affected
+children, product, private branch and finally `refs/devkit-sync/state`,
+verifying each ref with `ls-remote`. Partial publication reports succeeded,
+failed and unattempted refs; remote updates are never rolled back or forced.
+Remote URLs with credentials, user information, control characters or
+disallowed transports are refused and displayed URLs are redacted.
+
 Status, adoption, approved commits and approved branch switches write only
 approved private metadata and the selected branch refs of an approved
 operation; branch create writes only the new local branch refs. Approved scoped
 reset/uncommit and branch switches move only the named branch refs after local
 preservation or preflight checks. Approved merges and cherry-picks move only
-affected branch refs through Git's own merge machinery. Sync never contacts
-remotes, moves submodule pins implicitly, rebases or rewrites history.
+affected branch refs through Git's own merge machinery; fetch/pull/push contact
+only explicitly named remotes and never store credentials. Sync never moves
+submodule pins implicitly, rebases or rewrites history.
 
 ## Generated layer
 
@@ -463,8 +479,10 @@ passing `-Approve`. The gateway writes an audit record to
 `.devkit/reports/git.log` and, when `git.onLimit` is `report`, a sanitized
 capability report on denial.
 
-The gateway respects a user-managed remote. DevKit never configures a remote and
-never pushes automatically.
+The gateway respects a user-managed remote. DevKit never configures a remote
+and never pushes implicitly. An explicitly named configured remote is used
+only by an approved `devkit sync -SyncAction fetch|pull|push` or through the
+gateway after approval; credentials stay outside DevKit.
 
 ## Agents, skills and reports
 

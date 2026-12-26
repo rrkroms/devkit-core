@@ -477,9 +477,11 @@ operations.
 
 Inspects workspace state, adopts current state into a private checkpoint,
 performs an explicitly scoped reset or uncommit, creates approved selective
-coordinated commits, creates and switches approved local branches, or applies
-approved coordinated merges and cherry-picks. It never contacts remotes,
-aligns submodule pins implicitly, rebases or rewrites history.
+coordinated commits, creates and switches approved local branches, applies
+approved coordinated merges and cherry-picks, or runs an approved coordinated
+fetch, pull or push against explicitly named remotes. It never aligns
+submodule pins implicitly, rebases or rewrites history, and fetch never
+merges.
 
 ```powershell
 devkit sync -Path C:\dev\my-project -SyncAction status
@@ -492,12 +494,15 @@ devkit sync -Path C:\dev\my-project -SyncAction branch -BranchAction create -Nam
 devkit sync -Path C:\dev\my-project -SyncAction branch -BranchAction switch -Name feature -Scope workspace -Approve
 devkit sync -Path C:\dev\my-project -SyncAction merge -Scope product -ProductCommit <sha> -Approve
 devkit sync -Path C:\dev\my-project -SyncAction cherry-pick -Scope workspace -ProductCommit <sha> -DevkitCommit <sha> -Approve
+devkit sync -Path C:\dev\my-project -SyncAction fetch -Scope product -Remote origin -Approve
+devkit sync -Path C:\dev\my-project -SyncAction pull -Scope devkit -Remote private -Branch main -Approve
+devkit sync -Path C:\dev\my-project -SyncAction push -Scope workspace -ProductRemote origin -DevkitRemote private -ChildRemote app=origin -Branch main -Approve
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-SyncAction` | `status` | `status`, `adopt`, `reset`, `uncommit`, `commit`, `branch`, `merge` or `cherry-pick` |
-| `-Scope` | none | Required for `reset`/`uncommit`/`branch`/`merge`/`cherry-pick`: `product`, `devkit` or `workspace`; rejected by `commit` |
+| `-SyncAction` | `status` | `status`, `adopt`, `reset`, `uncommit`, `commit`, `branch`, `merge`, `cherry-pick`, `fetch`, `pull` or `push` |
+| `-Scope` | none | Required for `reset`/`uncommit`/`branch`/`merge`/`cherry-pick`/`fetch`/`pull`/`push`: `product`, `devkit` or `workspace`; rejected by `commit` |
 | `-To` | none | Required for `reset`/`uncommit`: full 40-character commit id or workspace checkpoint id |
 | `-Message` | none | Required non-empty message for `commit`; shared by every affected repository and never stored |
 | `-BranchAction` | none | Required for `branch`: `create` or `switch` |
@@ -506,8 +511,13 @@ devkit sync -Path C:\dev\my-project -SyncAction cherry-pick -Scope workspace -Pr
 | `-ProductCommit` | none | Required full 40-character local commit id for `merge`/`cherry-pick` scopes `product` and `workspace`; rejected otherwise |
 | `-DevkitCommit` | none | Required full 40-character local commit id for `merge`/`cherry-pick` scopes `devkit` and `workspace`; rejected otherwise |
 | `-ChildCommit` | none | Optional `<id>=<40-character commit id>` (comma separated) for `merge`/`cherry-pick` scope `workspace`; each id must be a configured child recorded as affected |
-| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions; rejected by `commit`, `branch`, `merge` and `cherry-pick` |
-| `-Approve` | off | Approve adoption, reset, uncommit, commit, branch, merge or cherry-pick after review |
+| `-Remote` | none | Required configured Git remote for `fetch`/`pull`/`push` scopes `product` and `devkit`; rejected by other scopes and actions |
+| `-Branch` | none | Required remote branch for `pull`/`push`, matching each affected checked-out branch; rejected by `fetch` |
+| `-ProductRemote` | none | Required product remote for scope `workspace` `fetch`/`pull`/`push` |
+| `-DevkitRemote` | none | Required private `.devkit` remote for scope `workspace` `fetch`/`pull`/`push` |
+| `-ChildRemote` | none | `<id>=<remote>` map (comma separated) for scope `workspace` `fetch`/`pull`/`push`; one remote per affected configured child |
+| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions; rejected by `commit`, `branch`, `merge`, `cherry-pick`, `fetch`, `pull` and `push` |
+| `-Approve` | off | Approve adoption, reset, uncommit, commit, branch, merge, cherry-pick, fetch, pull or push after review |
 
 ### Read-only status
 
@@ -801,6 +811,85 @@ the metadata state, the errors and the retained backup under
 transient state. Missing approval exits `3`; usage errors exit `1`; safety,
 linkage, scope, source and recovery failures exit `4`.
 
+### Coordinated fetch, pull and push
+
+`fetch`, `pull` and `push` exchange Git refs with explicitly named configured
+remotes. There is no implicit default remote, no shared remote assumption and
+no credential storage; remote privacy and credentials remain owner
+responsibilities. These actions accept no `-To`, `-Message`, `-BranchAction`,
+`-Name`, `-From`, `-ProductCommit`, `-DevkitCommit`, `-ChildCommit` or
+`-PreserveLocal`; the remote options are rejected by every other sync action
+and by `status`/`adopt`. `-Scope` is required: `product` and `devkit` take one
+`-Remote <name>`, while `workspace` rejects `-Remote` and instead requires
+`-ProductRemote <name>`, `-DevkitRemote <name>` and one
+`-ChildRemote <id>=<name>` per affected configured child (comma separated for
+multiple children). Remote names must match `[A-Za-z0-9][A-Za-z0-9._-]*` and
+configured child ids must be unique configured children (missing, unknown,
+product/devkit, duplicate or malformed entries refuse with exit `4`). Remote
+URLs containing user information, credentials, control characters or a
+disallowed transport refuse with exit `4` without echoing the raw URL; all
+displayed URLs are redacted. `-Branch` is required for `pull` and `push` and
+must be a valid branch name, checked out in every affected repository;
+`fetch` rejects `-Branch`.
+
+Without `-Approve`, DevKit validates the request read-only, prints the plan
+(remote repository ids, remote names, redacted URLs, branches, expected
+commits, ordered updates and metadata intent) and exits `3` before writing or
+updating anything.
+
+- `fetch` targets the selected single repository for `product`/`devkit`, or
+  every configured Git/submodule child, product and private repository for
+  `workspace`. It lists remote heads read-only, then fetches with
+  `--no-tags --no-write-fetch-head --no-recurse-submodules` and
+  `+refs/heads/*:refs/remotes/<remote>/*`. Only remote-tracking refs change;
+  local branches, private branches and metadata stay untouched and fetch
+  never merges. It reports each changed remote-tracking ref and branch drift
+  (`same`, `ahead`, `behind`, `diverged`, `local-missing`, `remote-missing`)
+  with `Metadata: unchanged`.
+- `pull` targets the repositories recorded as affected by the latest
+  checkpoint linkage (`commits` after `commit`, `affected` after
+  `merge`/`cherry-pick`) and requires the scope to match that linkage.
+  `workspace` requires the linkage to include product and devkit and one
+  `-ChildRemote` for each checkpoint-affected child; missing, extra, unknown or
+  unaffected child ids refuse. Every affected remote branch must exist. Pull
+  fetches the remote heads into `refs/remotes/<remote>/*` and verifies each
+  named remote branch at the planned commit, then applies the approved mapped
+  merge through the coordinated merge engine using the fetched source refs.
+  It holds `.devkit/sync/operation.lock` across fetch and merge, revalidates
+  the full plan after locking, writes `operation=merge` metadata with
+  `affected` linkage only after every affected merge succeeds, rolls back
+  local merges on conflict or failure, and reports `Pull completed.` and the
+  resulting state. It never merges implicitly, rebases, rewrites history or
+  auto-resolves conflicts.
+- `push` requires an existing checkpoint, workspace state `paired` and
+  `-Branch` equal to each affected repository's checked-out branch.
+  `workspace` scope uses the same checkpoint linkage and per-child remote-map
+  rules as `pull`; `product` and `devkit` scope push that single repository
+  without requiring an affected-repository linkage. Before any mutation it
+  runs a dry-run non-force push for every ref and refuses with exit `4` when
+  any update would require force; DevKit never force-pushes, force-deletes or
+  force-rolls back. Updates run in documented order: configured children,
+  product, private branch, then `refs/devkit-sync/state` on the private remote.
+  Each ref is pushed with `--no-verify --no-follow-tags --recurse-submodules=no`
+  and verified with `git ls-remote` before the next update; a new remote branch
+  or metadata ref is allowed. `product` scope pushes only the product branch
+  and leaves metadata unchanged; `devkit` scope pushes the private branch then
+  metadata; `workspace` pushes affected children in configured order, product,
+  private branch, then metadata. Success reports each ref update, metadata
+  state and `State: paired`. On failure after any remote update, DevKit stops
+  and reports exactly which remote refs succeeded, which failed and which were
+  not attempted, plus recovery steps. Remote updates cannot be rolled back by
+  DevKit and are never rolled back automatically.
+
+Preflight refuses with exit `4` before any remote mutation when remotes are
+missing, remote branches are missing for `pull`, tracked worktrees are
+dirty, merge/rebase/cherry-pick/revert is in progress, HEADs are detached or
+unresolved, repository identities are ambiguous or duplicated, submodule pin
+drift exists, checkpoint linkage mismatches the scope, workspace state is not
+`paired` for push, or any update would require force. Missing or invalid
+options exit `1`; missing approval exits `3`; remote, credential, safety,
+linkage and update refusals exit `4`.
+
 ## `skills`
 
 Lists, installs, removes or checks catalogued skills.
@@ -935,11 +1024,13 @@ command.
 Git exit `5` when Git is not installed (missing runtime dependency). A missing
 approval or preservation gate exits `3` (`report send`, private
 `prune`/`restore`, non-paired `sync adopt`, scoped sync
-`reset`/`uncommit`, `sync commit`, `sync branch` and sync
-`merge`/`cherry-pick`), and a safety or policy refusal exits `4` (private-data
+`reset`/`uncommit`, `sync commit`, `sync branch`, sync
+`merge`/`cherry-pick` and `sync fetch`/`pull`/`push`), and a safety or policy
+refusal exits `4` (private-data
 rules, tracked-path and `-Force` guards, mandatory-skill removal, unsafe sync
-adoption states and unsafe or failed sync
-reset/uncommit/commit/branch/merge/cherry-pick states). Usage, config and
+adoption states, unsafe or failed sync
+reset/uncommit/commit/branch/merge/cherry-pick and remote/credential,
+linkage or non-force sync fetch/pull/push states). Usage, config and
 environment errors remain `1`. The Git gateway passes through the Git exit
 code for any other result.
 

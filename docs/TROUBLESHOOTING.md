@@ -424,6 +424,62 @@ without `-Approve`; missing approval exits `3` with no files changed.
   the workspace or checkpoint changed under the lock. No files were changed;
   review status and retry.
 
+## Sync fetch, pull or push fails
+
+`devkit sync -SyncAction fetch`, `devkit sync -SyncAction pull` and
+`devkit sync -SyncAction push` require `-Scope` and an explicitly named
+configured remote. Scope `product` or `devkit` takes `-Remote <name>`; scope
+`workspace` rejects `-Remote` and requires `-ProductRemote`, `-DevkitRemote`
+and one `-ChildRemote <id>=<name>` per affected configured child (comma
+separated for several children). `fetch` rejects `-Branch`; `pull` and `push`
+require `-Branch` equal to the checked-out branch of every affected
+repository. Review the read-only plan printed without `-Approve`; missing
+approval exits `3` with no remote or local change.
+
+- `Remote '<name>' is not configured in repository '<id>'`, `has no URL`,
+  `contains user information or credentials`, `uses a disallowed transport`
+  or `Remote name is not valid` means the remote or its URL cannot be used.
+  Add a credential-free remote with normal Git (for example a local bare
+  remote or an SSH/HTTPS URL without embedded secrets), name it exactly on the
+  command line and retry. DevKit never stores credentials and never echoes the
+  raw URL or secret.
+- `requires remote branch '<branch>' on remote '<remote>' for repository
+  '<id>'` or `requires branch '<branch>' to be checked out in repository
+  '<id>'` means the remote branch is missing for `pull` or the wrong local
+  branch is checked out. Create/push the branch or switch locally with normal
+  Git, then retry. Pushing a new branch is allowed when the remote branch is
+  absent.
+- `child remotes` parse, duplicate, unknown-id, `requires -ChildRemote for
+  configured child`, `must name a configured child repository`, `is not an
+  affected repository recorded by the latest checkpoint` and `scope ... must
+  match the affected repositories recorded by the latest checkpoint` errors
+  mean the workspace remote map or checkpoint linkage does not match the
+  requested scope. Commit or merge the affected repositories first, list
+  exactly one remote per affected child, product and devkit, and avoid extra
+  or duplicate ids.
+- `clean tracked worktrees`, `no merge, rebase, cherry-pick or revert in
+  progress`, `attached Git branches`, `found ambiguous repository identities`,
+  `existing submodule pin drift`, `requires an existing sync metadata
+  checkpoint` and `requires workspace state paired; current state is` are
+  preflight refusals with exit `4`. Commit or stash changes, finish or abort
+  the Git operation, reattach branches, fix duplicate ids, align pins and
+  adopt state first.
+- `would require force` / `never force-pushes` means a planned remote update
+  is not a fast-forward (remote ahead or diverged) or push preflight failed.
+  Nothing was pushed. Inspect and reconcile with normal Git; DevKit never
+  forces, force-deletes or force-rolls back.
+- `Push partial publication. Succeeded: ..., Failed: ..., Not attempted: ...`
+  means a remote update failed after earlier pushes succeeded. Remote updates
+  cannot be rolled back by DevKit. Inspect every listed remote ref, resolve
+  the failure (transport, hook or permission) and publish the remaining refs
+  with a new approved push. Restore an unwanted successful remote update only
+  with a separate owner-approved operation; never force.
+- `changed ... while acquiring the operation lock` or `Another sync operation
+  is active or left a lock` means the workspace, checkpoint, branches or
+  remotes changed under the lock or `.devkit/sync/operation.lock` exists.
+  Inspect state and retry; pull failures roll back local merges through the
+  merge recovery rules above.
+
 ## Mandatory skill is not ready or has drift
 
 ```text

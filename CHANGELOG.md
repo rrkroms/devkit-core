@@ -222,6 +222,22 @@
   with `rollback.txt`. No rebase, remote contact, pin movement, history rewrite
   or automatic conflict resolution; a later `sync continue` workflow remains
   separate and unimplemented.
+- Added approved coordinated fetch, pull and push through
+  `devkit sync -SyncAction fetch|pull|push -Scope product|devkit|workspace`
+  with explicit remotes (`-Remote`; workspace uses `-ProductRemote`,
+  `-DevkitRemote` and `-ChildRemote <id>=<name>`), required `-Branch` for
+  pull/push, redacted URL display and refusal of credential-bearing,
+  control-character or disallowed-transport URLs without echoing secrets.
+  `fetch` updates remote-tracking refs only, reports drift and never merges.
+  `pull` fetches then applies the approved checkpoint-linked merge under the
+  operation lock, recording `operation=merge` metadata only after all merges
+  succeed. `push` requires paired state, dry-runs every ref to refuse force,
+  then publishes affected children, product, private branch and finally
+  `refs/devkit-sync/state`, verifying each ref with `ls-remote`. Partial
+  publication reports succeeded, failed and unattempted refs with recovery
+  steps; remote updates are never rolled back. Help, docs, agent context and
+  the `Sync` suite cover local bare remotes, drift, push order, partial
+  failure, redaction, no implicit merge, no force and PowerShell 5.1.
 
 ## 0.3.0
 

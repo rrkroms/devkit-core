@@ -148,8 +148,10 @@ The default agent is `project-devkit`. It owns only the DevKit repository,
 collects private project data and creates reports. Use `project-coder` for
 product source changes.
 
-DevKit never configures a `.devkit` remote and never pushes. A remote you add is
-respected through the gateway; commits stay local until you approve a push.
+DevKit never configures a `.devkit` remote and never pushes implicitly. A
+remote you add is respected through the gateway, and an approved
+`devkit sync -SyncAction fetch|pull|push` uses only the remotes named on the
+command line; commits stay local until you approve a push.
 
 All DevKit Git operations go through the gateway:
 

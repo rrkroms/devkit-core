@@ -54,7 +54,7 @@ param(
     [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')]
     [string]$InventoryTracking = 'devkit-ignored',
 
-    [ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick')]
+    [ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick', 'fetch', 'pull', 'push')]
     [string]$SyncAction = 'status',
 
     [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')]
@@ -82,6 +82,21 @@ param(
 
     [AllowEmptyCollection()]
     [string[]]$ChildCommit = @(),
+
+    [AllowEmptyString()]
+    [string]$Remote = '',
+
+    [AllowEmptyString()]
+    [string]$Branch = '',
+
+    [AllowEmptyString()]
+    [string]$ProductRemote = '',
+
+    [AllowEmptyString()]
+    [string]$DevkitRemote = '',
+
+    [AllowEmptyCollection()]
+    [string[]]$ChildRemote = @(),
 
     [switch]$PreserveLocal,
 
@@ -138,7 +153,7 @@ function Show-DevKitHelp {
     Write-Host '  devkit git      -Path <project> [-GitArgumentsJson ''["status"]''] [-Approve]'
     Write-Host '  devkit private  -Path <project> -PrivateAction <action> [options]'
     Write-Host '  devkit inventory -Path <project> [-InventoryAction scan|list|status|verify|register] [-InventoryPath <path> [-InventoryTracking <class>]]'
-    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt|reset|uncommit|commit|branch|merge|cherry-pick] [options]'
+    Write-Host '  devkit sync     -Path <project> [-SyncAction status|adopt|reset|uncommit|commit|branch|merge|cherry-pick|fetch|pull|push] [options]'
     Write-Host '  devkit skills   -Path <project> [-SkillAction list|add|remove|status] [-SkillId <id>]'
     Write-Host '  devkit update   -Path <project> [-Force]'
     Write-Host '  devkit report   -Path <project> [-ReportAction write|send|list] [options]'
@@ -188,8 +203,8 @@ function Show-DevKitHelp {
     Write-Host '  scan updates .devkit/private/manifest.json; it does not commit.'
     Write-Host ''
     Write-Host 'Workspace sync:'
-    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit | commit | branch | merge | cherry-pick'
-    Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit/branch/merge/cherry-pick)'
+    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit | commit | branch | merge | cherry-pick | fetch | pull | push'
+    Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit/branch/merge/cherry-pick/fetch/pull/push)'
     Write-Host '  -To <commit>               Full 40-character commit id or workspace checkpoint id'
     Write-Host '  -Message <message>         Required non-empty commit message for commit (never stored)'
     Write-Host '  -BranchAction <action>     create | switch (required for branch)'
@@ -198,12 +213,19 @@ function Show-DevKitHelp {
     Write-Host '  -ProductCommit <commit>    Full 40-character local source commit for product/workspace merge or cherry-pick'
     Write-Host '  -DevkitCommit <commit>     Full 40-character local source commit for devkit/workspace merge or cherry-pick'
     Write-Host '  -ChildCommit <id>=<commit> Affected child source commit for workspace merge or cherry-pick (comma separated allowed)'
+    Write-Host '  -Remote <name>             Explicit remote for fetch/pull/push scope product or devkit (no default)'
+    Write-Host '  -Branch <branch>           Remote branch for pull/push; must match each affected checked-out branch'
+    Write-Host '  -ProductRemote <name>      Product remote for workspace fetch/pull/push'
+    Write-Host '  -DevkitRemote <name>       Private remote for workspace fetch/pull/push'
+    Write-Host '  -ChildRemote <id>=<name>   Child remote map for workspace fetch/pull/push (comma separated allowed)'
     Write-Host '  -PreserveLocal             Snapshot local overlays, config, audit and mount links'
-    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit/commit/branch/merge/cherry-pick after review'
+    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit/commit/branch/merge/cherry-pick/fetch/pull/push after review'
     Write-Host '  Commit selects staged changes only, uses the shared message and moves no pin.'
     Write-Host '  Reset runs setup and validation; uncommit leaves staged changes. No remote or pin moves.'
     Write-Host '  Branch creates or switches local branches without hooks, reset, force or remote contact.'
     Write-Host '  Merge and cherry-pick match the latest checkpoint linkage, stop on conflicts and restore every affected repository.'
+    Write-Host '  Fetch updates remote-tracking refs only and reports drift; it never merges.'
+    Write-Host '  Pull is fetch plus the approved mapped merge; push publishes working branches then metadata and reports partial failure.'
     Write-Host ''
     Write-Host 'Skills:'
     Write-Host '  -SkillAction <action>      list (default) | add | remove | status'
@@ -496,6 +518,11 @@ try {
             if ($ProductCommit) { $SyncArguments.ProductCommit = $ProductCommit }
             if ($DevkitCommit) { $SyncArguments.DevkitCommit = $DevkitCommit }
             if (@($ChildCommit).Count -gt 0) { $SyncArguments.ChildCommit = @($ChildCommit | ForEach-Object { [string]$_ }) }
+            if ($Remote) { $SyncArguments.Remote = $Remote }
+            if ($Branch) { $SyncArguments.Branch = $Branch }
+            if ($ProductRemote) { $SyncArguments.ProductRemote = $ProductRemote }
+            if ($DevkitRemote) { $SyncArguments.DevkitRemote = $DevkitRemote }
+            if (@($ChildRemote).Count -gt 0) { $SyncArguments.ChildRemote = @($ChildRemote | ForEach-Object { [string]$_ }) }
             Invoke-DevKitSync @SyncArguments
         }
         'skills' {

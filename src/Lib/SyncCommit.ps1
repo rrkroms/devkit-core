@@ -526,7 +526,9 @@ function Invoke-DevKitSyncCommitRollback {
             continue
         }
         try {
-            $RestoreContent = Invoke-DevKitScopedGit -RepositoryPath $Entry.Path -Arguments @('read-tree', '--reset', '-u', $Entry.Tree)
+            # Sync writes worktree files, so smudge with the repository's
+            # configured core.autocrlf exactly like the user's own Git.
+            $RestoreContent = Invoke-DevKitScopedGit -RepositoryPath $Entry.Path -UseConfiguredAutoCrLf -Arguments @('read-tree', '--reset', '-u', $Entry.Tree)
             if ($RestoreContent.ExitCode -ne 0) {
                 $Entry.ContentRestored = $false
                 $RollbackErrors += "$($Entry.Id) content: Tracked worktree content could not be restored. $($RestoreContent.Output -join ' ')"
@@ -849,7 +851,10 @@ function Invoke-DevKitSyncCommit {
         $Phase = 'sync'
         foreach ($Id in $OrderedIds) {
             $Entry = $EntryById[$Id]
-            $Sync = Invoke-DevKitScopedGit -RepositoryPath $Entry.Path -Arguments @('read-tree', '--reset', '-u', $Entry.NewHead)
+            # Keep worktree smudging consistent with merge/cherry-pick and the
+            # user's own Git, otherwise a configured-CRLF worktree drifts from
+            # the saved index's stat data.
+            $Sync = Invoke-DevKitScopedGit -RepositoryPath $Entry.Path -UseConfiguredAutoCrLf -Arguments @('read-tree', '--reset', '-u', $Entry.NewHead)
             if ($Sync.ExitCode -ne 0) {
                 throw (New-DevKitExitException -ExitCode 4 -Message "Could not synchronize the index and worktree in repository '$($Entry.Id)'. $($Sync.Output -join ' ')")
             }
