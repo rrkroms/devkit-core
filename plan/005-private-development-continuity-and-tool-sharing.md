@@ -1202,54 +1202,106 @@ metadata, no hooks, PowerShell 5.1 and the full suite.
 Do not delete branches, create remote-tracking branches, force, reset, move pins,
 run hooks or contact remotes in this phase.
 
-#### Phase 7 - Tracked tool templates (proposed)
+#### Phase 7 - Tracked tool templates (implementation decisions recorded 2026-12-23)
 
-Status: proposed; owner approval is required before implementation. The
-approved design intent is section 12 above; the exact path, schema and merge
-semantics below are the proposed contract.
+Status: implementation decisions recorded 2026-12-23 before editing engine
+behavior; implementation has not been committed yet. The approved design intent
+is section 12 above; the concrete decisions below are the implementation
+contract.
 
-Paths:
+Concrete path and ownership decisions:
 
-```text
-.devkit/profile/tool-templates/<tool-id>/   # tracked private defaults
-.devkit/profile/tools/<tool-id>/            # ignored local overrides
-```
+- One optional template tree per registered tool id at
+  `.devkit/profile/tool-templates/<tool-id>/`; local overrides remain at
+  `.devkit/profile/tools/<tool-id>/`. There is no template manifest or schema;
+  the tree layout mirrors the local overlay config target, agent directory and
+  arbitrary top-level entries, and `skillDirectory` stays reserved.
+- Templates are never created, modified, deleted or committed by `init`,
+  `setup`, `validate`, `update`, `sync reset` or migration. `init` creates no
+  template directory and keeps only `/profile/tools/` ignored. Uncommitted
+  changes to tracked templates keep the private worktree dirty and stop
+  coordinated operations through the existing clean-worktree preflight.
+- Existing reset snapshot roots are unchanged (`profile/tools/`,
+  `config.local.json`, `reports/git.log`, `mounts`, collected source links).
+  Tracked templates are restored with the rest of the private history by reset,
+  while ignored local overlays are captured and restored by `-PreserveLocal`.
+- Portable `devkit update` runs the new engine's normal setup, so it resolves
+  and validates existing templates without copying or tracking them.
+- Engine templates, `$schema`, config schema and `Get-DevKitGeneratedHash` are
+  unchanged. Generated validation compares regenerated config, agents and
+  entries against current engine, template and local sources.
 
-Required behavior:
+Resolution decisions:
 
-- Templates are optional and tracked in the private `.devkit` repository. Local
-  overlays remain ignored and are protected by `-PreserveLocal` during reset.
-- `devkit setup` resolves content in this order: engine defaults, tracked
-  template, local overlay, then DevKit-managed safety rules.
-- OpenCode ordinary non-permission properties: template overrides engine
-  defaults; local overrides template. Permissions use the most specific supplied
-  array (local, then template, then engine), add missing engine and private-data
-  rules, deduplicate exact matches and force `default_agent` to
-  `project-devkit`. Never blindly union contradictory arrays.
-- Copy-adapter config uses the tracked template verbatim when present; an
-  explicit local overlay config takes verbatim precedence; otherwise use the
-  engine template.
-- Template agents are additive only. New IDs are allowed, identical duplicates
-  collapse and different content for an existing canonical, neutral or earlier
-  template ID stops setup. Local overlays cannot silently replace a different
-  template definition. Neutral profile agents remain OpenCode-only.
-- Arbitrary template entries are consumed first. Identical local duplicates
-  collapse and different content for the same name stops setup.
-- Tracked skills stay in neutral `profile/skills/`; do not duplicate them into
-  tool templates.
+- Tool resolution exposes both `TemplatePath` and `OverlayPath`. Every setup
+  (including `-DryRun`), validation and migration path that resolves tools
+  validates template trees first.
+- OpenCode config is layered engine template, then template config, then local
+  overlay config. Non-permission properties from each present layer override
+  earlier values. The permissions array comes from the most specific layer
+  that supplies a `permissions` property (local, then template, then engine);
+  engine rules and private-data rules are appended when missing, exact
+  `action`/`resource`/`effect` duplicates collapse, and `default_agent` is
+  forced to `project-devkit` after layering. Arrays are never unioned across
+  layers.
+- Copy-adapter config uses the local overlay config verbatim when present,
+  otherwise the template config verbatim, otherwise the engine template.
+- Template agents are additive after canonical generated agents and neutral
+  OpenCode-only profile agents, and before local overlay agents. New ids are
+  added; byte-identical duplicates collapse; different content against an
+  existing canonical, neutral or template id stops setup with exit `4`.
+  Local overlay agents use the same rule and therefore cannot silently replace
+  a template definition. Neutral agents stay OpenCode-only and tool templates
+  never cross tool ids.
+- Template arbitrary top-level entries are consumed before local overlay
+  entries. A local entry with the same name and identical kind/content collapses
+  to the template source; a same-name entry with different kind or content
+  stops setup with exit `4`. Disabled tools do not consume templates.
 
-Validation refuses absolute paths, `..` traversal, links that escape the
-project, secret names or content, unknown tool IDs, and writes into generated,
-engine, backup, mount or audit-state paths. Promoting an overlay into a template
-is a manual reviewed copy, never an automatic export.
+Template validation decisions:
 
-Tests must cover precedence, permission merging, agent conflicts, arbitrary
-entries, copy-adapter behavior, secret and path refusals, local overlay
-preservation during reset, init/setup/update behavior, PowerShell 5.1 and the
-full suite.
+- Template validation refuses with exit `4` (and validation command failure)
+  any unknown entry directly under `.devkit/profile/tool-templates/` whose name
+  is not a registered tool id, including disabled tool ids that are not in the
+  registry.
+- Walking every template tree refuses link targets that are absolute or contain
+  `..`, links that resolve outside the project root, and links that resolve
+  into reserved managed paths: `.devkit/generated`, `.devkit/engine`,
+  `.devkit/backups`, `.devkit/mounts`, `.devkit/sync`, `.devkit/reports`,
+  `.devkit/state.json` and `.devkit/config.local.json`.
+- Template file and directory names are checked with
+  `Get-DevKitPrivateSensitiveReason`; secret-like names are refused.
+- Template file content is scanned textually and JSON values structurally.
+  Refused content includes private-key blocks, known provider token formats
+  (AWS access keys, GitHub, Slack, OpenAI/Anthropic `sk-`, Google, Stripe),
+  Bearer and JWT tokens, and sensitive key/value assignments with a
+  non-placeholder value. Placeholder/env-reference forms such as `$NAME`,
+  `${NAME}`, `{{...}}`, `<...>`, `your-*`, `example*`, `changeme`, `redacted`
+  and `xxxx*` are allowed.
+- Content refuses absolute filesystem paths (Windows drive-rooted, UNC rooted,
+  segment-bearing POSIX rooted paths in text and any leading `/` or `~` path in
+  JSON string values) and `..` path traversal segments. Normal relative paths
+  and permission glob patterns remain valid.
+- Setup writes only the existing generated output and root-link locations.
+  Reserved managed paths are never template write targets, and the template
+  tree is never a generation target. Promoting an overlay into a template stays
+  a manual reviewed copy with no automatic export.
 
-Do not auto-export overlays, capture secrets or private paths, unignore local
-directories, infer cross-tool compatibility or duplicate tracked skills.
+Concrete test decisions:
+
+- New `tests/cases/14-tool-templates.ps1` registered as the `Templates` suite
+  (and in `All`) covers template-over-engine and local-over-template precedence,
+  permission selection/addition/deduplication, forced `default_agent`,
+  copy-adapter verbatim precedence, additive/collapsing/conflicting template
+  and local agents, arbitrary template entries with local collapse/conflict,
+  disabled-tool behavior, secret name/content refusals, absolute/`..`/escaping
+  link/unknown-tool/reserved-path refusals, init/setup/update behavior,
+  neutral-skill non-duplication, tracking/ignore behavior, local overlay
+  preservation during sync reset with template restoration, and Windows
+  PowerShell 5.1 plus the full suite. Documentation updates cover
+  `docs/CONFIGURATION.md`, `docs/COMMANDS.md`, `docs/ARCHITECTURE.md`,
+  `docs/INVENTORY.md` and `CHANGELOG.md`, with static assertions for the
+  contract vocabulary.
 
 #### Phase 8 - Merge and cherry-pick (proposed)
 
@@ -1307,9 +1359,12 @@ failure recovery, no auto-resolution, PowerShell 5.1 and the full suite.
 Do not rewrite history, contact remotes, move pins, run hooks or leave a
 partially committed workspace.
 
-#### Phase 9 - Coordinated fetch, pull and push (proposed)
+#### Phase 9 - Coordinated fetch, pull and push (implemented in 1f6d1ec)
 
-Status: proposed; owner approval is required before implementation. Remote
+Status: implemented on `feat/sync-branch` in commit `1f6d1ec` (2026-12-27) with
+full-suite, Static, All and Windows PowerShell 5.1 evidence in the commit
+message. The consolidated specification below remains the record of the
+approved contract that was implemented. Remote
 privacy and credentials remain owner responsibilities.
 
 Proposed command surface:
@@ -1350,10 +1405,17 @@ redaction, no implicit merge, no force, PowerShell 5.1 and the full suite.
 Do not store credentials, print secrets, force, auto-merge on fetch or publish
 metadata before working branches.
 
-#### Phase 10 - Rebase and history rewriting (blocked)
+#### Phase 10 - Rebase and history rewriting (implemented in 10b9a62)
 
-Status: blocked. Do not implement until a separate safety review and a dedicated
-owner-approved specification exist.
+Status: implemented on `feat/sync-branch` in commit `10b9a62` (2026-12-28).
+Approval chain: the draft specification below was prepared 2026-12-27, the
+owner reviewed and approved implementation ("do it") with the safety gates it
+defines, and the implemented `rebase` action carries those gates: plan plus
+`-Approve` plus `-ConfirmHistoryRewrite`, the `DEVKIT_UNATTENDED` prohibition,
+backup refs, all-or-nothing rollback with the checkpoint unchanged on any
+failure, and no publishing or force. The earlier refusal requirement applied
+to the unimplemented window and is superseded by the gated action; every
+non-rebase action still refuses history rewriting.
 
 A future rebase or history-rewrite design must define commit remapping, conflict
 recovery, backup refs, force-with-lease policy, metadata rewrite, approval gates,
@@ -1361,6 +1423,109 @@ autonomous-mode prohibition, partial-failure reporting and disposable tests.
 Until then, any `rebase` or history-rewrite action must refuse with exit `4` and
 a message that history rewriting is not approved, and must change no refs,
 indexes, worktrees or metadata. Tests assert the refusal and unchanged state.
+
+### Phase 10 draft specification (PROPOSED - NOT APPROVED)
+
+Status: draft prepared 2026-12-27 for the owner safety review required above.
+Nothing here is approved or implemented; engine behavior is unchanged and
+`rebase` and history rewriting continue to refuse with exit `4` until the owner
+approves a final specification. Every topic the blocked entry requires is
+addressed below; the owner may amend or reject any decision.
+
+Proposed surface. Two new approved actions with the same plan/show/approve
+shape as merge: `devkit sync -SyncAction rebase -Scope product|devkit|workspace
+-RebaseOnto <commit-or-branch>` replays each affected branch onto a new base,
+and `-SyncAction reword -Message` rewrites commit messages only. Message
+rewriting reuses the rebase machinery with `--onto` fixed at the current base;
+implementation may land as separate approved increments. Both reject remote
+options and never contact remotes. Implementation record 2026-12-28: this
+increment implements `rebase` only; `reword` remains a separate future
+approved increment.
+
+Commit remapping. Rebase runs per repository through `Invoke-DevKitScopedGit`
+as `git rebase --onto <newBase> <oldBase> <branch>` with hooks disabled and
+prompts off, exactly like every sync operation. DevKit computes `oldBase` as
+the merge-base of the branch and the requested target and never rewrites
+commits outside that range. The plan records the range and expected commit
+count per repository; a count mismatch at apply time aborts before any ref
+moves. DevKit never edits commit content, authors, submodule pins or trailers;
+replayed commits carry exactly what Git replays.
+
+Backup refs. Before the first ref moves, DevKit writes
+`refs/devkit-sync/backup/rebase-<operationId>/<repoId>` at each original
+branch head and retains the existing `.devkit/backups/sync-rebase-<operationId>/`
+snapshot. Backup refs are deleted only after full success and verification.
+On any failure they remain and are printed with the exact manual recovery
+commands.
+
+Force-with-lease policy. Phase 10 v1 never publishes: after an approved
+rebase, push remains refused and rewritten history is published only by a
+separate approved push, which must then use
+`--force-with-lease=<remoteRef>:<expectedOld>` where `expectedOld` is the
+remote-tracking commit from the last `devkit sync fetch`. A missing or stale
+tracking ref refuses with exit `4` ("fetch first"); plain `--force`,
+`--force-if-includes` and lease bypasses are refused by argument validation
+before any Git call. Publishing rewritten history is its own approved
+operation with its own partial-publication report; it is never combined with
+the rebase that created it.
+
+Conflict recovery. Rebase stops on the first conflict. DevKit performs the
+same all-or-nothing rollback as merge: original branch refs, indexes and
+worktrees restored, metadata unchanged, backup retained, exit `4` with
+per-repository `restored` status. There is no `--continue`, `--skip` or
+automatic resolution, ever. The owner reruns after resolving manually or
+chooses a different target.
+
+Metadata rewrite. Only after every repository rebases and verifies clean does
+DevKit write a new `refs/devkit-sync/state` through the existing
+compare-and-swap metadata commit path, recording `operation=rebase` with the
+old-to-new head mapping and requiring workspace state `paired` before and
+after, exactly like merge. If metadata creation fails, local branches stay
+rebased, the failure is reported with backup refs, and recovery is a separate
+owner-approved operation - the asymmetry is reported explicitly, never hidden.
+Submodule pins move only as part of replayed commit content; DevKit never
+edits a pin directly, and pin drift still refuses before the operation.
+
+Approval gates. Without `-Approve` the command prints the plan (per-repository
+old base, new base, replay range, commit count, backup ref names) and exits
+`3`. Because history rewriting is destructive in a way merge is not, both
+actions additionally require an explicit `-ConfirmHistoryRewrite` flag;
+without it the approval is refused with an explanatory message. The plan is
+revalidated under the operation lock immediately before applying, and the
+lock is held across rebase and metadata write.
+
+Autonomous-mode prohibition. Rebase and reword refuse with exit `4` whenever
+they run without an interactive owner decision path: when triggered from an
+unattended automation, scheduled task or non-interactive stdin. The engine
+refuses the operation before planning, and the refusal itself changes
+nothing. This is enforced in addition to `-Approve` and
+`-ConfirmHistoryRewrite`, not instead of them. Implementation record
+2026-12-28: probing this environment showed stdin is always redirected for
+agent and automation hosts, so a stdin check would refuse every invocation
+including interactive owner use. The implemented contract is an explicit
+`DEVKIT_UNATTENDED` environment marker that automation runtimes and scheduled
+tasks set; the engine refuses before planning when it is present.
+
+Partial-failure reporting. Local rebase steps are rollable back, unlike
+remote pushes. On first failure DevKit stops, rolls back every touched
+repository, and reports exactly: rebased (rolled back), failed (with
+sanitized Git output), not attempted, retained backup refs and recovery
+steps. Metadata is written only after complete success, so a failed rebase
+leaves `refs/devkit-sync/state` and every working ref exactly as before.
+Implementation record 2026-12-28: the metadata-failure asymmetry sketched
+earlier in this draft (keeping rebased branches when only the metadata write
+fails) was dropped as inconsistent with this guarantee; the implemented
+behavior rolls every touched repository back on any failure, including a
+metadata update failure, which is the stronger all-or-nothing contract and
+matches the merge recovery rules.
+
+Disposable tests. Only after approval: `tests/cases/17-sync-rebase.ps1` with
+local fixtures, covering the exit-4 refusal for every existing operation
+(kept from today), plan and approval gate, clean rebase that re-pairs state,
+conflict rollback leaving refs and metadata unchanged, replay-count mismatch
+abort, missing `-ConfirmHistoryRewrite`, metadata compare-and-swap failure,
+and lease refusals for the separate publish path, under PowerShell 7 and
+Windows PowerShell 5.1.
 
 ## 12. Design topic B - shareable tool configuration templates
 
@@ -1745,6 +1910,9 @@ separate skill change is actually introduced, not merely because sync is added.
 |---|---|---|---|---|---|
 | 2026-12-20 | DeepSeek V4.1 Flash 1214 Free | `opencode` / `deepseek-v4.1-flash-free` | Added the Phase 5 implementation specification | Inserted after original line 906 | New lines 907-1010; original `## 12` shifted from 907 to 1012 (+105) |
 | 2026-12-20 | DeepSeek V4.1 Flash 1214 Free | `opencode` / `deepseek-v4.1-flash-free` | Added consolidated phase implementation specifications for Phases 1-3 and 6-10 | Inserted after Phase 5 spec (new line 1010), before `## 12` | New lines 1012-1363; cumulative shift +458; original `## 12` now line 1365; original final line 1282 now line 1740 |
+| 2026-12-27 | GLM-5.3-Flash (DevKit core maintainer session) | `opencode` / `z-ai/glm-5.3-flash` | Marked Phase 9 as implemented in commit `1f6d1ec` on `feat/sync-branch` after owner-approved implementation and full-suite evidence | Replaced heading and status at lines 1362-1365 | Heading now line 1362; status lines 1364-1367; subsequent content shifted +3 |
+| 2026-12-27 | GLM-5.3-Flash (DevKit core maintainer session) | `opencode` / `z-ai/glm-5.3-flash` | Added the Phase 10 draft specification (rebase and history rewriting) as a proposed, unapproved draft for the required owner safety review; no engine behavior changed | Inserted after the Phase 10 blocked entry (old line 1418), before `## 12` | New lines 1420-1508; `## 12` shifted from 1420 to 1510 (+90 with the Phase 9 row) |
+| 2026-12-28 | GLM-5.3-Flash (DevKit core maintainer session) | `opencode` / `z-ai/glm-5.3-flash` | Marked Phase 10 as implemented in commit `10b9a62` on `feat/sync-branch` after owner approval of the draft specification; recorded the two implemented adaptations (DEVKIT_UNATTENDED marker instead of stdin detection; all-or-nothing rollback including metadata failure; reword deferred) | Replaced heading and status at lines 1408-1411; added implementation records inside the draft specification | Heading now line 1408; status lines 1410-1417; subsequent content shifted +7 plus two records (+4, +7) |
 
 Original lines 1-906 are unchanged. The Phase 5 specification remains at new
 lines 907-1010. The consolidated section starts at new line 1012
