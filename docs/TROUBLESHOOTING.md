@@ -480,6 +480,46 @@ approval exits `3` with no remote or local change.
   Inspect state and retry; pull failures roll back local merges through the
   merge recovery rules above.
 
+## Rebase refusals and recovery
+
+```text
+Rebase rewrites history and changes existing commit ids. Rerun with -Approve
+-ConfirmHistoryRewrite to confirm.
+```
+
+Rebase is the only history-rewriting action and demands both `-Approve` and
+`-ConfirmHistoryRewrite`. Without either, the plan is printed and nothing
+changes. `-RebaseOnto` must be a branch, tag or commit id without leading
+dashes; it is resolved separately in each affected repository, and unrelated
+histories are refused.
+
+```text
+Rebase refuses to run in an unattended context (DEVKIT_UNATTENDED is set).
+```
+
+Automation runtimes and scheduled tasks set `DEVKIT_UNATTENDED`; a rebase
+requested in such a context is refused before planning. Run rebase only from
+an interactive owner decision path.
+
+- `Rebase failed: ... Rollback completed. Restored repositories: ...` means a
+  conflict or later failure stopped the rebase and every touched repository
+  was restored to its original branch, index and worktree. The checkpoint is
+  unchanged. `Backup refs were retained` lists
+  `refs/devkit-sync/backup/rebase-<operation>/<repoId>` refs at the original
+  heads; resolve the conflict with normal Git and rerun the approved rebase,
+  or restore a repository only with a separate owner-approved operation. Never
+  force. Remove a retained backup ref only after you no longer need it.
+- `Rollback incomplete` with `Retained staging:` means the rollback itself
+  failed; the staging directory under `.devkit/sync/` and the backup refs are
+  kept for inspection. Do not delete them before understanding the state.
+- `Rebase failed in repository ... CONFLICT` followed by hints about
+  `git rebase --continue` is Git's own output; DevKit has already aborted and
+  rolled back, so do not run those hints. Rerun the approved rebase after
+  resolving the conflict.
+- Publishing rewritten history is never automatic. Rebase never pushes; use a
+  separate approved `push` and expect `would require force` refusals until a
+  future owner-approved lease-guarded publish exists.
+
 ## Mandatory skill is not ready or has drift
 
 ```text

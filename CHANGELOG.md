@@ -238,6 +238,24 @@
   steps; remote updates are never rolled back. Help, docs, agent context and
   the `Sync` suite cover local bare remotes, drift, push order, partial
   failure, redaction, no implicit merge, no force and PowerShell 5.1.
+- Added approved history rewriting through
+  `devkit sync -SyncAction rebase -Scope product|devkit|workspace
+  -RebaseOnto <branch-or-commit> -ConfirmHistoryRewrite -Approve`. The plan
+  reports the per-repository replay range and commit count and is
+  revalidated under the operation lock; a count mismatch aborts before any
+  ref moves. Backup refs `refs/devkit-sync/backup/rebase-<operation>/<repoId>`
+  pin each original head, and a conflict or any later failure - including a
+  metadata update failure - aborts the interrupted rebase and rolls every
+  touched repository back with the checkpoint unchanged, retaining backup
+  refs with recovery steps. Only after every repository verifies clean and
+  the new `operation=rebase` checkpoint is written and `paired` (or
+  `pin-drift`) are the backup refs removed. Rebase refuses unattended
+  contexts (`DEVKIT_UNATTENDED`) before planning, never contacts remotes,
+  publishes or force-pushes, and publishing rewritten history remains a
+  separate owner-approved operation. Help, docs, agent context and the
+  `Sync` suite cover the approval gates, clean and workspace rebases,
+  conflict rollback, metadata-failure rollback, backup-ref retention and
+  PowerShell 5.1.
 
 ## 0.3.0
 

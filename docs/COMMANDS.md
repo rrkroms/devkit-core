@@ -479,9 +479,10 @@ Inspects workspace state, adopts current state into a private checkpoint,
 performs an explicitly scoped reset or uncommit, creates approved selective
 coordinated commits, creates and switches approved local branches, applies
 approved coordinated merges and cherry-picks, or runs an approved coordinated
-fetch, pull or push against explicitly named remotes. It never aligns
-submodule pins implicitly, rebases or rewrites history, and fetch never
-merges.
+fetch, pull or push against explicitly named remotes. An approved `rebase`
+replays affected branches onto a new base and is the only history-rewriting
+action; it requires an explicit owner confirmation and never publishes. The
+engine never aligns submodule pins implicitly, and fetch never merges.
 
 ```powershell
 devkit sync -Path C:\dev\my-project -SyncAction status
@@ -497,12 +498,13 @@ devkit sync -Path C:\dev\my-project -SyncAction cherry-pick -Scope workspace -Pr
 devkit sync -Path C:\dev\my-project -SyncAction fetch -Scope product -Remote origin -Approve
 devkit sync -Path C:\dev\my-project -SyncAction pull -Scope devkit -Remote private -Branch main -Approve
 devkit sync -Path C:\dev\my-project -SyncAction push -Scope workspace -ProductRemote origin -DevkitRemote private -ChildRemote app=origin -Branch main -Approve
+devkit sync -Path C:\dev\my-project -SyncAction rebase -Scope product -RebaseOnto main -ConfirmHistoryRewrite -Approve
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-SyncAction` | `status` | `status`, `adopt`, `reset`, `uncommit`, `commit`, `branch`, `merge`, `cherry-pick`, `fetch`, `pull` or `push` |
-| `-Scope` | none | Required for `reset`/`uncommit`/`branch`/`merge`/`cherry-pick`/`fetch`/`pull`/`push`: `product`, `devkit` or `workspace`; rejected by `commit` |
+| `-SyncAction` | `status` | `status`, `adopt`, `reset`, `uncommit`, `commit`, `branch`, `merge`, `cherry-pick`, `fetch`, `pull`, `push` or `rebase` |
+| `-Scope` | none | Required for `reset`/`uncommit`/`branch`/`merge`/`cherry-pick`/`fetch`/`pull`/`push`/`rebase`: `product`, `devkit` or `workspace`; rejected by `commit` |
 | `-To` | none | Required for `reset`/`uncommit`: full 40-character commit id or workspace checkpoint id |
 | `-Message` | none | Required non-empty message for `commit`; shared by every affected repository and never stored |
 | `-BranchAction` | none | Required for `branch`: `create` or `switch` |
@@ -516,8 +518,10 @@ devkit sync -Path C:\dev\my-project -SyncAction push -Scope workspace -ProductRe
 | `-ProductRemote` | none | Required product remote for scope `workspace` `fetch`/`pull`/`push` |
 | `-DevkitRemote` | none | Required private `.devkit` remote for scope `workspace` `fetch`/`pull`/`push` |
 | `-ChildRemote` | none | `<id>=<remote>` map (comma separated) for scope `workspace` `fetch`/`pull`/`push`; one remote per affected configured child |
-| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions; rejected by `commit`, `branch`, `merge`, `cherry-pick`, `fetch`, `pull` and `push` |
-| `-Approve` | off | Approve adoption, reset, uncommit, commit, branch, merge, cherry-pick, fetch, pull or push after review |
+| `-RebaseOnto` | none | Required branch, tag or commit id for `rebase`; resolved separately in each affected repository and never a remote reference |
+| `-ConfirmHistoryRewrite` | off | Required together with `-Approve` for `rebase`; acknowledges that existing commit ids change; rejected by every other action |
+| `-PreserveLocal` | off | Required for `reset`/`uncommit`: snapshot and restore local files and link definitions; rejected by `commit`, `branch`, `merge`, `cherry-pick`, `fetch`, `pull`, `push` and `rebase` |
+| `-Approve` | off | Approve adoption, reset, uncommit, commit, branch, merge, cherry-pick, fetch, pull, push or rebase after review |
 
 ### Read-only status
 
@@ -889,6 +893,37 @@ drift exists, checkpoint linkage mismatches the scope, workspace state is not
 `paired` for push, or any update would require force. Missing or invalid
 options exit `1`; missing approval exits `3`; remote, credential, safety,
 linkage and update refusals exit `4`.
+
+### Approved history rebase
+
+`rebase` replays the checked-out branch of every affected repository onto a
+new base with `git rebase --onto <target> <merge-base> <branch>`. The target
+comes from `-RebaseOnto` (a branch, tag or commit id) and is resolved
+separately in each affected repository; unrelated histories are refused. The
+plan reports, per repository, the original head, the replay range and the
+commit count, and a count mismatch under the operation lock aborts before any
+ref moves. `rebase` requires `-Scope`, `-Approve` and
+`-ConfirmHistoryRewrite`; without either approval flag it prints the plan and
+exits `3`. It refuses to run in unattended contexts: automation runtimes and
+scheduled tasks must set `DEVKIT_UNATTENDED`, and a rebase request in such a
+context is refused with exit `4` before planning.
+
+Before the first ref moves, DevKit writes a backup ref
+`refs/devkit-sync/backup/rebase-<operation>/<repoId>` at each original branch
+head and saves each index. A conflict on any repository stops the operation,
+aborts the interrupted rebase and rolls every touched repository back to its
+original branch, index and worktree; checkpoint metadata is unchanged. The
+same all-or-nothing rollback applies to any later failure, including a
+metadata update failure. Backup refs are deleted only after every repository
+rebases, verifies clean and the new `refs/devkit-sync/state` checkpoint
+(operation `rebase`, with the previous and new head per repository) is
+written and verified as `paired` or `pin-drift`. On failure the backup refs
+remain with the original heads and are reported with recovery steps; restore
+a repository only with a separate owner-approved operation and never force.
+
+`rebase` never contacts remotes, never publishes, never force-pushes and
+never resolves conflicts automatically; publishing rewritten history remains
+a separate owner-approved operation.
 
 ## `skills`
 

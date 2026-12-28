@@ -125,7 +125,7 @@ Read only the context files for the current task. Do not read all files.
 - Inventory, content classification or tracking review:
   read `.devkit/generated/agents/project-devkit/inventory.md`.
 - Workspace sync, status, adoption, reset, uncommit, commit, branch, merge,
-  cherry-pick, fetch, pull or push: read
+  cherry-pick, fetch, pull, push or rebase: read
   `.devkit/generated/agents/project-devkit/sync.md`.
 - Reports, issues or send:
   read `.devkit/generated/agents/project-devkit/reports.md`.

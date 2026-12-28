@@ -54,7 +54,7 @@ param(
     [ValidateSet('devkit-tracked', 'devkit-ignored', 'product-excluded', 'external-link', 'devkit-git', 'local-only')]
     [string]$InventoryTracking = 'devkit-ignored',
 
-    [ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick', 'fetch', 'pull', 'push')]
+    [ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick', 'fetch', 'pull', 'push', 'rebase')]
     [string]$SyncAction = 'status',
 
     [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')]
@@ -97,6 +97,11 @@ param(
 
     [AllowEmptyCollection()]
     [string[]]$ChildRemote = @(),
+
+    [AllowEmptyString()]
+    [string]$RebaseOnto = '',
+
+    [switch]$ConfirmHistoryRewrite,
 
     [switch]$PreserveLocal,
 
@@ -203,8 +208,8 @@ function Show-DevKitHelp {
     Write-Host '  scan updates .devkit/private/manifest.json; it does not commit.'
     Write-Host ''
     Write-Host 'Workspace sync:'
-    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit | commit | branch | merge | cherry-pick | fetch | pull | push'
-    Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit/branch/merge/cherry-pick/fetch/pull/push)'
+    Write-Host '  -SyncAction <action>       status (default) | adopt | reset | uncommit | commit | branch | merge | cherry-pick | fetch | pull | push | rebase'
+    Write-Host '  -Scope <scope>             product | devkit | workspace (required for reset/uncommit/branch/merge/cherry-pick/fetch/pull/push/rebase)'
     Write-Host '  -To <commit>               Full 40-character commit id or workspace checkpoint id'
     Write-Host '  -Message <message>         Required non-empty commit message for commit (never stored)'
     Write-Host '  -BranchAction <action>     create | switch (required for branch)'
@@ -218,14 +223,17 @@ function Show-DevKitHelp {
     Write-Host '  -ProductRemote <name>      Product remote for workspace fetch/pull/push'
     Write-Host '  -DevkitRemote <name>       Private remote for workspace fetch/pull/push'
     Write-Host '  -ChildRemote <id>=<name>   Child remote map for workspace fetch/pull/push (comma separated allowed)'
+    Write-Host '  -RebaseOnto <commit-or-branch> New base for rebase, resolved in each affected repository'
+    Write-Host '  -ConfirmHistoryRewrite     Required with -Approve for rebase; existing commit ids change'
     Write-Host '  -PreserveLocal             Snapshot local overlays, config, audit and mount links'
-    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit/commit/branch/merge/cherry-pick/fetch/pull/push after review'
+    Write-Host '  -Approve                   Write a checkpoint or approve reset/uncommit/commit/branch/merge/cherry-pick/fetch/pull/push/rebase after review'
     Write-Host '  Commit selects staged changes only, uses the shared message and moves no pin.'
     Write-Host '  Reset runs setup and validation; uncommit leaves staged changes. No remote or pin moves.'
     Write-Host '  Branch creates or switches local branches without hooks, reset, force or remote contact.'
     Write-Host '  Merge and cherry-pick match the latest checkpoint linkage, stop on conflicts and restore every affected repository.'
     Write-Host '  Fetch updates remote-tracking refs only and reports drift; it never merges.'
     Write-Host '  Pull is fetch plus the approved mapped merge; push publishes working branches then metadata and reports partial failure.'
+    Write-Host '  Rebase replays affected branches onto a new base under backup refs and never publishes or force-pushes.'
     Write-Host ''
     Write-Host 'Skills:'
     Write-Host '  -SkillAction <action>      list (default) | add | remove | status'
@@ -523,6 +531,8 @@ try {
             if ($ProductRemote) { $SyncArguments.ProductRemote = $ProductRemote }
             if ($DevkitRemote) { $SyncArguments.DevkitRemote = $DevkitRemote }
             if (@($ChildRemote).Count -gt 0) { $SyncArguments.ChildRemote = @($ChildRemote | ForEach-Object { [string]$_ }) }
+            if ($RebaseOnto) { $SyncArguments.RebaseOnto = $RebaseOnto }
+            if ($ConfirmHistoryRewrite) { $SyncArguments.ConfirmHistoryRewrite = $true }
             Invoke-DevKitSync @SyncArguments
         }
         'skills' {

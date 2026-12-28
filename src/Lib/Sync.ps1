@@ -249,7 +249,7 @@ function New-DevKitSyncMetadataCommit {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]$Workspace,
-        [ValidateSet('adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick')][string]$Operation = 'adopt',
+        [ValidateSet('adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick', 'rebase')][string]$Operation = 'adopt',
         [AllowEmptyString()][string]$Scope = '',
         [AllowEmptyString()][string]$Target = '',
         [object[]]$Commits = @(),
@@ -286,7 +286,7 @@ function New-DevKitSyncMetadataCommit {
             }
         })
     }
-    if ($Operation -in @('merge', 'cherry-pick')) {
+    if ($Operation -in @('merge', 'cherry-pick', 'rebase')) {
         $Fields.affected = @($Affected | ForEach-Object {
             [pscustomobject][ordered]@{
                 id       = [string]$_.id
@@ -436,7 +436,7 @@ function Invoke-DevKitSync {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectRoot,
-        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick', 'fetch', 'pull', 'push')][string]$SyncAction,
+        [Parameter(Mandatory = $true)][ValidateSet('status', 'adopt', 'reset', 'uncommit', 'commit', 'branch', 'merge', 'cherry-pick', 'fetch', 'pull', 'push', 'rebase')][string]$SyncAction,
         [AllowEmptyString()][ValidateSet('product', 'devkit', 'workspace')][string]$Scope = '',
         [string]$To = '',
         [switch]$PreserveLocal,
@@ -452,6 +452,8 @@ function Invoke-DevKitSync {
         [AllowEmptyString()][string]$ProductRemote = '',
         [AllowEmptyString()][string]$DevkitRemote = '',
         [AllowEmptyCollection()][string[]]$ChildRemote = @(),
+        [AllowEmptyString()][string]$RebaseOnto = '',
+        [switch]$ConfirmHistoryRewrite,
         [switch]$Approve
     )
 
@@ -464,6 +466,10 @@ function Invoke-DevKitSync {
         ($ChildRemoteValues.Count -gt 0)
     if ($SyncAction -notin @('fetch', 'pull', 'push') -and $RemoteOptionUsed) {
         throw 'Remote options require -SyncAction fetch, pull or push.'
+    }
+    $RebaseOptionUsed = (-not [string]::IsNullOrWhiteSpace($RebaseOnto)) -or [bool]$ConfirmHistoryRewrite
+    if ($SyncAction -ne 'rebase' -and $RebaseOptionUsed) {
+        throw 'Rebase options require -SyncAction rebase.'
     }
     if ($SyncAction -notin @('merge', 'cherry-pick') -and
         (-not [string]::IsNullOrWhiteSpace($ProductCommit) -or
@@ -616,6 +622,42 @@ function Invoke-DevKitSync {
             throw (New-DevKitExitException -ExitCode 3 -Message "$ActionLabel requires -Approve. Review the plan and rerun with -Approve.")
         }
         Invoke-DevKitSyncRemote -Plan $Plan
+        return
+    }
+
+    if ($SyncAction -eq 'rebase') {
+        Assert-DevKitSyncRebaseInteractive
+        if ([string]::IsNullOrWhiteSpace($Scope)) {
+            throw 'Pass -Scope product, devkit or workspace for rebase.'
+        }
+        if ([string]::IsNullOrWhiteSpace($RebaseOnto)) {
+            throw 'Pass -RebaseOnto with the branch or commit to replay onto.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($To)) {
+            throw 'Rebase does not accept -To.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Message)) {
+            throw 'Rebase does not accept -Message.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($BranchAction) -or -not [string]::IsNullOrWhiteSpace($Name) -or -not [string]::IsNullOrWhiteSpace($From)) {
+            throw 'Rebase does not accept branch creation or switch options.'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ProductCommit) -or -not [string]::IsNullOrWhiteSpace($DevkitCommit) -or $ChildCommitValues.Count -gt 0) {
+            throw 'Rebase does not accept merge or commit source options.'
+        }
+        if ($PreserveLocal) {
+            throw 'Rebase does not accept -PreserveLocal; it creates no local snapshot.'
+        }
+        $Plan = Get-DevKitSyncRebasePlan -ProjectRoot $ProjectRoot -Scope $Scope -RebaseOnto $RebaseOnto
+        if (-not $Approve) {
+            Show-DevKitSyncRebasePlan -Plan $Plan
+            throw (New-DevKitExitException -ExitCode 3 -Message 'Rebase requires -Approve. Review the plan and rerun with -Approve -ConfirmHistoryRewrite.')
+        }
+        if (-not $ConfirmHistoryRewrite) {
+            Show-DevKitSyncRebasePlan -Plan $Plan
+            throw (New-DevKitExitException -ExitCode 3 -Message 'Rebase rewrites history and changes existing commit ids. Rerun with -Approve -ConfirmHistoryRewrite to confirm.')
+        }
+        Invoke-DevKitSyncRebase -Plan $Plan
         return
     }
 

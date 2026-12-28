@@ -27,7 +27,9 @@ the installed runtime is the default and a project may opt into a portable copy.
   status. Approved adoption records private checkpoints, explicitly scoped,
   approved reset or uncommit restores recorded targets with local preservation
   and rollback, and approved coordinated merges and cherry-picks apply local
-  source commits with fail-closed conflict recovery.
+  source commits with fail-closed conflict recovery. An approved, explicitly
+  confirmed `rebase` replays affected branches onto a new base under backup
+  refs and is the only history-rewriting action.
 - Installs catalogued skills from Git at pinned full commit SHAs into
   `.devkit/skills` and records them in `skills/lock.json`.
 - Validates links, folder targets, Git excludes, the project DevKit repository
@@ -90,7 +92,7 @@ when `-EngineMode portable` is not requested. The parent project excludes
 | `devkit git` | Run a policy-checked Git command against `.devkit` |
 | `devkit private` | Collect, verify, prune, restore or list private project data |
 | `devkit inventory` | Scan, list, check or explicitly register private and local-only inventory entries |
-| `devkit sync` | Inspect workspace state, adopt a checkpoint, run an approved scoped reset/uncommit, create approved selective commits, create and switch approved local branches, apply approved coordinated merges and cherry-picks, or run approved coordinated fetch, pull and push to explicitly named remotes |
+| `devkit sync` | Inspect workspace state, adopt a checkpoint, run an approved scoped reset/uncommit, create approved selective commits, create and switch approved local branches, apply approved coordinated merges and cherry-picks, run approved coordinated fetch, pull and push to explicitly named remotes, or run an approved confirmed rebase onto a new base |
 | `devkit skills` | List, add, remove or check catalogued skills |
 | `devkit update` | Update a portable engine from the system runtime |
 | `devkit report` | Write, list or send a sanitized maintainer report |
@@ -224,9 +226,10 @@ table.
   applies the mapped merge; approved `push` publishes working branches before
   `refs/devkit-sync/state` without force. These remote actions use only
   explicitly named configured remotes, show redacted URLs, never store
-  credentials and never roll back successful remote updates. None of them
-  delete unrelated branches, align submodule pins implicitly or rewrite
-  history.
+  credentials and never roll back successful remote updates. Approved
+  `rebase` rewrites local history only after `-ConfirmHistoryRewrite`, under
+  backup refs, and never publishes or force-pushes. None of these actions
+  delete unrelated branches or align submodule pins implicitly.
 - It refuses to replace tracked paths.
 - It backs up existing paths under the project's `.devkit/backups/` before
   `-Force` replacement.

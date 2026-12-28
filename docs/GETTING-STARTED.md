@@ -151,7 +151,10 @@ product source changes.
 DevKit never configures a `.devkit` remote and never pushes implicitly. A
 remote you add is respected through the gateway, and an approved
 `devkit sync -SyncAction fetch|pull|push` uses only the remotes named on the
-command line; commits stay local until you approve a push.
+command line; commits stay local until you approve a push. History is
+rewritten only by an approved `devkit sync -SyncAction rebase
+-ConfirmHistoryRewrite`, which replays affected branches onto a new base
+under backup refs and never publishes.
 
 All DevKit Git operations go through the gateway:
 

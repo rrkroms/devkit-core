@@ -174,7 +174,7 @@ function Get-DevKitSyncMergeCheckpointAffectedIds {
     if ($HasAffected -and $HasCommits) {
         throw (New-DevKitExitException -ExitCode 4 -Message "$ActionLabel refuses ambiguous repository linkage: latest checkpoint records both affected and commits lists.")
     }
-    if ($HasAffected -and $Operation -notin @('merge', 'cherry-pick')) {
+    if ($HasAffected -and $Operation -notin @('merge', 'cherry-pick', 'rebase')) {
         throw (New-DevKitExitException -ExitCode 4 -Message "$ActionLabel refuses ambiguous repository linkage: latest checkpoint operation '$Operation' records an affected list.")
     }
     if ($HasCommits -and $Operation -ne 'commit') {

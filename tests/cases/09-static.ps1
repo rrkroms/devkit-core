@@ -23,6 +23,9 @@
     Write-Check -Condition ($SourceHelp.Output.Contains('-ProductRemote <name>')) -Message 'source help shows the sync product remote option'
     Write-Check -Condition ($SourceHelp.Output.Contains('-DevkitRemote <name>')) -Message 'source help shows the sync devkit remote option'
     Write-Check -Condition ($SourceHelp.Output.Contains('-ChildRemote <id>=<name>')) -Message 'source help shows the sync child remote option'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-RebaseOnto <commit-or-branch>')) -Message 'source help shows the rebase target option'
+    Write-Check -Condition ($SourceHelp.Output.Contains('-ConfirmHistoryRewrite')) -Message 'source help shows the history rewrite confirmation'
+    Write-Check -Condition ($SourceHelp.Output.Contains('fetch | pull | push | rebase')) -Message 'source help lists the rebase action'
 
     $SourceGatewayHelp = Invoke-DevKitScript -ScriptPath (Join-Path $DevKitRoot 'devkit-git.ps1') -Arguments @('--devkit-help')
     Write-Check -Condition ($SourceGatewayHelp.ExitCode -eq 0) -Message 'source gateway help exits 0'
@@ -92,6 +95,11 @@
     Write-Check -Condition ($DocText.Contains('Push partial publication')) -Message 'docs document partial push publication reporting'
     Write-Check -Condition ($DocText.Contains('never force-pushes')) -Message 'docs document the no-force push rule'
     Write-Check -Condition ($DocText.Contains('Remote updates cannot be rolled back')) -Message 'docs state remote updates cannot be rolled back'
+    Write-Check -Condition ($DocText.Contains('devkit sync -SyncAction rebase')) -Message 'docs document sync rebase'
+    Write-Check -Condition ($DocText.Contains('-RebaseOnto')) -Message 'docs document the rebase target option'
+    Write-Check -Condition ($DocText.Contains('-ConfirmHistoryRewrite')) -Message 'docs document the history rewrite confirmation'
+    Write-Check -Condition ($DocText.Contains('refs/devkit-sync/backup/rebase-<operation>/<repoId>')) -Message 'docs document rebase backup refs'
+    Write-Check -Condition ($DocText.Contains('DEVKIT_UNATTENDED')) -Message 'docs document the unattended rebase prohibition'
 
     $SourceToolRegistryPath = Join-Path $DevKitRoot 'templates/tools.json'
     Assert-Path -Path $SourceToolRegistryPath -Label 'source tool registry'
@@ -177,6 +185,9 @@
     Write-Check -Condition ($AgentText.Contains('-ProductRemote')) -Message 'agent templates require workspace product remotes'
     Write-Check -Condition ($AgentText.Contains('-DevkitRemote')) -Message 'agent templates require workspace devkit remotes'
     Write-Check -Condition ($AgentText.Contains('-ChildRemote <id>=<remote>')) -Message 'agent templates require per-child workspace remotes'
+    Write-Check -Condition ($AgentText.Contains('-RebaseOnto')) -Message 'agent templates document the rebase target option'
+    Write-Check -Condition ($AgentText.Contains('-ConfirmHistoryRewrite')) -Message 'agent templates require the history rewrite confirmation'
+    Write-Check -Condition ($AgentText.Contains('DEVKIT_UNATTENDED')) -Message 'agent templates document the unattended rebase prohibition'
     Write-Check -Condition ($AgentText.Contains('updates remote-tracking refs only')) -Message 'agent templates state fetch updates remote-tracking refs only'
     Write-Check -Condition ($AgentText.Contains('without force')) -Message 'agent templates state push never forces'
     Write-Check -Condition (-not ($AgentText -match '`devkit skills (list|add|remove|status)`')) -Message 'agent templates do not use skills shorthand'

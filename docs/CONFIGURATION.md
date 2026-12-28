@@ -401,7 +401,9 @@ pushes implicitly; a remote added by the user is used through the gateway after
 approval or by an approved `devkit sync -SyncAction fetch|pull|push` that names
 it explicitly. Remote URLs with credentials, user information, control
 characters or disallowed transports are refused, displayed URLs are redacted
-and credentials are never stored.
+and credentials are never stored. Approved history rewriting is limited to
+`devkit sync -SyncAction rebase -ConfirmHistoryRewrite`, which never contacts
+remotes and publishes nothing.
 
 ## Placeholders
 

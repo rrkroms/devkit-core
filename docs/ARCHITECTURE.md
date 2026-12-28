@@ -364,6 +364,23 @@ failed and unattempted refs; remote updates are never rolled back or forced.
 Remote URLs with credentials, user information, control characters or
 disallowed transports are refused and displayed URLs are redacted.
 
+Approved `rebase` is the only history-rewriting action. It replays the
+checked-out branch of every affected repository with
+`git rebase --onto <target> <merge-base> <branch>`, where `-RebaseOnto` is
+resolved separately per repository and unrelated histories are refused. The
+plan reports the replay range and commit count per repository and is
+revalidated under the operation lock; a count mismatch aborts before any ref
+moves. It requires `-Approve` plus an explicit `-ConfirmHistoryRewrite` and
+refuses unattended contexts marked by `DEVKIT_UNATTENDED` before planning.
+Backup refs `refs/devkit-sync/backup/rebase-<operation>/<repoId>` pin each
+original head before the first ref moves; a conflict or later failure aborts
+the interrupted rebase and rolls every touched repository back to its
+original branch, index and worktree with the checkpoint unchanged, retaining
+the backup refs for recovery. Only after every repository verifies clean and
+the new `operation=rebase` checkpoint is written and `paired` (or
+`pin-drift`) are the backup refs removed. Rebase never contacts remotes,
+publishes, force-pushes or resolves conflicts automatically.
+
 Status, adoption, approved commits and approved branch switches write only
 approved private metadata and the selected branch refs of an approved
 operation; branch create writes only the new local branch refs. Approved scoped
