@@ -64,7 +64,9 @@ contains the payload only. `src/Core/` is never part of the package.
 ## Package
 
 `src/Core/Build-Package.ps1` builds `build/devkit-<version>.rms` with the
-official ROMS builder and verifies package parity.
+official ROMS builder and verifies package parity. `VERSION` uses SemVer 2.0.0
+and may carry a prerelease identifier such as `0.4.0-alpha.1`; version
+comparisons follow SemVer precedence and ignore `+build` metadata.
 
 `runtime.json` describes the runtime:
 

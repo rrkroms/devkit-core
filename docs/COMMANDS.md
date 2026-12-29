@@ -971,7 +971,10 @@ devkit update -Path C:\dev\my-project -Force
 
 The source is `DEVKIT_RUNTIME_ROOT` when set, otherwise the installed runtime at
 `<drive>:\roms\devkit`. A same-version source is a no-op. An older source is
-refused unless `-Force` is passed. A newer source is staged in
+refused unless `-Force` is passed. Version ordering follows SemVer 2.0.0
+precedence: prerelease identifiers compare numerically or lexically as
+specified, a release is newer than its prereleases, and `+build` metadata is
+ignored. A newer source is staged in
 `.devkit/engine.new`, activated as `.devkit/engine`, and followed by the new
 engine's `setup -SkipValidate`. Setup resolves and validates tracked tool
 templates, so an invalid template tree fails the update before any generated

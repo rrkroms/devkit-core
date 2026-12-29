@@ -54,7 +54,7 @@
     $PlainConfig = [System.IO.File]::ReadAllText((Join-Path $Plain '.devkit/config.json')) | ConvertFrom-Json
     Write-Check -Condition ($PlainConfig.schemaVersion -eq 2) -Message 'init writes config schema 2'
     Write-Check -Condition ([string]$PlainConfig.engine.mode -eq 'system') -Message 'init defaults to the system engine'
-    Write-Check -Condition ([string]$PlainConfig.engine.version -match '^\d+\.\d+\.\d+$') -Message 'init records the runtime version'
+    Write-Check -Condition ([string]$PlainConfig.engine.version -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$') -Message 'init records the runtime version'
     Write-Check -Condition ([string]$PlainConfig.maintainer.reportRemote -eq 'https://github.com/rrkroms/devkit-core/issues') -Message 'init records the runtime report remote'
     Write-Check -Condition ($PlainConfig.PSObject.Properties.Name -notcontains 'skills') -Message 'config schema 2 has no skills section'
     Write-Check -Condition ([string]$PlainConfig.git.mode -eq 'ask') -Message 'init defaults to Git mode ask'
@@ -976,11 +976,59 @@ description: Migrated OpenClaude overlay skill shared by design.
     Write-Check -Condition ($ForeignRun.Output -match 'portable DevKit engine belongs to') -Message 'foreign project refusal names the owner'
 
     Write-Host ''
+    Write-Host 'Test: SemVer precedence' -ForegroundColor Cyan
+    $VersionOrder = @(
+        '0.4.0-alpha',
+        '0.4.0-alpha.1',
+        '0.4.0-alpha.beta',
+        '0.4.0-beta',
+        '0.4.0-beta.2',
+        '0.4.0-beta.11',
+        '0.4.0-rc.1',
+        '0.4.0',
+        '0.4.1',
+        '0.5.0-alpha.1'
+    )
+    for ($Index = 0; $Index -lt ($VersionOrder.Count - 1); $Index++) {
+        $LowerVersion = $VersionOrder[$Index]
+        $HigherVersion = $VersionOrder[$Index + 1]
+        Write-Check -Condition ((Compare-DevKitVersion -Left $LowerVersion -Right $HigherVersion) -eq -1) -Message "SemVer orders $LowerVersion below $HigherVersion"
+        Write-Check -Condition ((Compare-DevKitVersion -Left $HigherVersion -Right $LowerVersion) -eq 1) -Message "SemVer orders $HigherVersion above $LowerVersion"
+    }
+    Write-Check -Condition ((Compare-DevKitVersion -Left '0.4.0-alpha.1' -Right '0.4.0-alpha.1') -eq 0) -Message 'SemVer equal prereleases compare equal'
+    Write-Check -Condition ((Compare-DevKitVersion -Left '0.4.0+build.1' -Right '0.4.0+build.2') -eq 0) -Message 'SemVer ignores build metadata'
+    Write-Check -Condition ((Compare-DevKitVersion -Left '0.4.0-alpha.1+sha.abc' -Right '0.4.0-alpha.1') -eq 0) -Message 'SemVer ignores prerelease build metadata'
+    Write-Check -Condition ((Compare-DevKitVersion -Left 'v0.4.0-alpha.1' -Right '0.4.0-alpha.1') -eq 0) -Message 'SemVer comparison accepts a leading v'
+    Write-Check -Condition ((Compare-DevKitVersion -Left '1.0.0-1' -Right '1.0.0-alpha') -eq -1) -Message 'SemVer orders numeric prerelease identifiers below alphanumeric ones'
+    Write-Check -Condition ((Compare-DevKitVersion -Left '0.4.0-alpha.2' -Right '0.4.0-alpha.10') -eq -1) -Message 'SemVer orders numeric prerelease identifiers numerically'
+
+    Write-Host ''
     Write-Host 'Test: portable update' -ForegroundColor Cyan
+    $UpdateCurrentVersion = ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())
+    $PrereleaseSource = Join-Path $TestRoot 'update-prerelease-source'
+    $null = Copy-DevKitRuntime -SourceRoot $script:RuntimeRoot -DestinationRoot $PrereleaseSource
+    $PreviousRuntimeRoot = $env:DEVKIT_RUNTIME_ROOT
+    try {
+        foreach ($PrereleaseVersion in @('9.9.8-alpha.1', '9.9.8-alpha.2', '9.9.8-beta.1', '9.9.8-rc.1', '9.9.8')) {
+            Set-TestRuntimeVersion -Root $PrereleaseSource -Version $PrereleaseVersion
+            $env:DEVKIT_RUNTIME_ROOT = $PrereleaseSource
+            $PrereleaseUpdate = Invoke-DevKit -Arguments @('update', '-Path', $Portable)
+            $PrereleaseActual = ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())
+            Write-Check -Condition ($PrereleaseUpdate.ExitCode -eq 0 -and $PrereleaseActual -eq $PrereleaseVersion) -Message "portable update advances to $PrereleaseVersion"
+        }
+        Set-TestRuntimeVersion -Root $PrereleaseSource -Version '9.9.8-rc.1'
+        $env:DEVKIT_RUNTIME_ROOT = $PrereleaseSource
+        $PrereleaseDowngrade = Invoke-DevKit -Arguments @('update', '-Path', $Portable)
+    }
+    finally {
+        $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
+    }
+    Write-Check -Condition ($PrereleaseDowngrade.ExitCode -eq 4) -Message 'prerelease older than its release is refused with exit code 4'
+    Write-Check -Condition ($PrereleaseDowngrade.Output -match '-Force') -Message 'prerelease downgrade refusal names -Force'
+    $UpdateBaselineVersion = '9.9.8'
     $UpdateSource = Join-Path $TestRoot 'update-source'
     $null = Copy-DevKitRuntime -SourceRoot $script:RuntimeRoot -DestinationRoot $UpdateSource
     Set-TestRuntimeVersion -Root $UpdateSource -Version '9.9.9'
-    $UpdateCurrentVersion = ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())
     $PreservedPrivatePath = Join-Path $Portable '.devkit/private/keep.txt'
     Write-DevKitTextFile -Path $PreservedPrivatePath -Content ('private state' + [Environment]::NewLine)
     $PreservedExtensionPath = Join-Path $Portable '.devkit/skills/fixture-skill/extensions/custom/KEEP.md'
@@ -999,7 +1047,7 @@ description: Migrated OpenClaude overlay skill shared by design.
         $env:DEVKIT_RUNTIME_ROOT = $PreviousRuntimeRoot
     }
     Write-Check -Condition ($Update.ExitCode -eq 0) -Message "update succeeds: $($Update.Output)"
-    Write-Check -Condition ($Update.Output -match ('Updated portable engine ' + [regex]::Escape($UpdateCurrentVersion) + ' -> 9\.9\.9')) -Message 'update reports both versions'
+    Write-Check -Condition ($Update.Output -match ('Updated portable engine ' + [regex]::Escape($UpdateBaselineVersion) + ' -> 9\.9\.9')) -Message 'update reports both versions'
     $UpdatedVersion = ((Get-Content -LiteralPath (Join-Path $Portable '.devkit/engine/VERSION') -Raw).Trim())
     Write-Check -Condition ($UpdatedVersion -eq '9.9.9') -Message 'update replaces the portable engine'
     $UpdatedManifest = [System.IO.File]::ReadAllText((Join-Path $Portable '.devkit/engine/runtime.json')) | ConvertFrom-Json

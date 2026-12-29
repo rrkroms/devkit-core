@@ -20,7 +20,7 @@ init` or update an existing schema 2 project in place.
   },
   "engine": {
     "mode": "system",
-    "version": "0.4.0"
+    "version": "0.4.0-alpha.1"
   },
   "workspace": {
     "kind": "multi-repo",
@@ -117,9 +117,12 @@ serves any project and stores no engine copy in the project.
 subdirectory of it; running it against another project is refused.
 
 `init` records the running runtime version. `devkit update` moves a portable
-project to the system runtime version and records it. A project whose recorded
-version differs from the running engine still opens; `validate` warns, and
-compatibility is decided by schema.
+project to the system runtime version and records it. Version ordering follows
+SemVer 2.0.0 precedence: a prerelease is older than its associated release,
+prerelease identifiers compare numerically or lexically as specified, and
+`+build` metadata is ignored. A project whose recorded version differs from the
+running engine still opens; `validate` warns, and compatibility is decided by
+schema.
 
 ### `workspace`
 

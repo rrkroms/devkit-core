@@ -1,7 +1,12 @@
 # Changelog
 
-## 0.4.0
+## 0.4.0-alpha.1
 
+- Prerelease packages now use SemVer 2.0.0 identifiers, starting with
+  `0.4.0-alpha.1`. `devkit update` compares versions by SemVer precedence:
+  numeric prerelease identifiers compare numerically, other identifiers compare
+  lexically, a release is newer than its prereleases, and `+build` metadata is
+  ignored.
 - DevKit now ships as a ROMS runtime package. `src/Core/Build-Package.ps1`
   builds `build/devkit-<version>.rms` with `runtime.json` and
   `roms_package.json`, and verifies that the package contains exactly the

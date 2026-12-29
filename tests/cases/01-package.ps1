@@ -3,7 +3,7 @@
     Write-Host 'Test: version' -ForegroundColor Cyan
     $VersionResult = Invoke-DevKit -Arguments @('version')
     Write-Check -Condition ($VersionResult.ExitCode -eq 0) -Message 'version command succeeds'
-    Write-Check -Condition ($VersionResult.Output.Trim() -match '^\d+\.\d+\.\d+$') -Message 'version prints a semantic version'
+    Write-Check -Condition ($VersionResult.Output.Trim() -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$') -Message 'version prints a semantic version'
     Write-Check -Condition ($VersionResult.Output.Trim() -eq $script:PackageVersion) -Message 'version matches the packaged VERSION'
 
     Write-Host ''

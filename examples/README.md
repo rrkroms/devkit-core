@@ -12,7 +12,7 @@ The examples use schema 2 and the default `system` engine mode. Copy an example
 over `.devkit/config.json` after `init`, adjust the project id, name, paths and
 engine version, then run `setup`.
 
-The examples use `"engine": { "version": "0.4.0" }`. Replace that value with the
+The examples use `"engine": { "version": "0.4.0-alpha.1" }`. Replace that value with the
 version printed by `devkit version`. `init` records the running runtime version
 automatically; the examples are for hand-written configs.
 

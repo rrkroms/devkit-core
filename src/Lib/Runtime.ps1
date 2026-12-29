@@ -119,27 +119,80 @@ function Compare-DevKitVersion {
         [Parameter(Mandatory = $true)][string]$Right
     )
 
-    $LeftText = ($Left.Trim() -replace '^[vV]', '')
-    $RightText = ($Right.Trim() -replace '^[vV]', '')
-    $LeftMatch = [regex]::Match($LeftText, '^(\d+)\.(\d+)\.(\d+)')
-    $RightMatch = [regex]::Match($RightText, '^(\d+)\.(\d+)\.(\d+)')
-    if ($LeftMatch.Success -and $RightMatch.Success) {
-        for ($Index = 1; $Index -le 3; $Index++) {
-            $LeftNumber = [int]$LeftMatch.Groups[$Index].Value
-            $RightNumber = [int]$RightMatch.Groups[$Index].Value
-            if ($LeftNumber -lt $RightNumber) {
-                return -1
-            }
-            if ($LeftNumber -gt $RightNumber) {
-                return 1
-            }
-        }
-        $LeftPre = $LeftText.Length -gt $LeftMatch.Length
-        $RightPre = $RightText.Length -gt $RightMatch.Length
-        if ($LeftPre -and -not $RightPre) {
+    function Compare-DevKitSemVerNumber {
+        param(
+            [Parameter(Mandatory = $true)][string]$LeftNumber,
+            [Parameter(Mandatory = $true)][string]$RightNumber
+        )
+
+        if ($LeftNumber.Length -lt $RightNumber.Length) {
             return -1
         }
-        if (-not $LeftPre -and $RightPre) {
+        if ($LeftNumber.Length -gt $RightNumber.Length) {
+            return 1
+        }
+        return [string]::CompareOrdinal($LeftNumber, $RightNumber)
+    }
+
+    $LeftText = ($Left.Trim() -replace '^[vV]', '')
+    $RightText = ($Right.Trim() -replace '^[vV]', '')
+    $SemVerPattern = '^(?<major>0|[1-9][0-9]*)\.(?<minor>0|[1-9][0-9]*)\.(?<patch>0|[1-9][0-9]*)(?:-(?<pre>(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+(?<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$'
+    $LeftMatch = [regex]::Match($LeftText, $SemVerPattern)
+    $RightMatch = [regex]::Match($RightText, $SemVerPattern)
+    if ($LeftMatch.Success -and $RightMatch.Success) {
+        foreach ($GroupName in @('major', 'minor', 'patch')) {
+            $Comparison = Compare-DevKitSemVerNumber -LeftNumber $LeftMatch.Groups[$GroupName].Value -RightNumber $RightMatch.Groups[$GroupName].Value
+            if ($Comparison -ne 0) {
+                return [Math]::Sign($Comparison)
+            }
+        }
+
+        $LeftPreText = $LeftMatch.Groups['pre'].Value
+        $RightPreText = $RightMatch.Groups['pre'].Value
+        $LeftPre = @()
+        $RightPre = @()
+        if (-not [string]::IsNullOrEmpty($LeftPreText)) {
+            $LeftPre = @($LeftPreText -split '\.')
+        }
+        if (-not [string]::IsNullOrEmpty($RightPreText)) {
+            $RightPre = @($RightPreText -split '\.')
+        }
+        if ($LeftPre.Count -eq 0 -and $RightPre.Count -eq 0) {
+            return 0
+        }
+        if ($LeftPre.Count -eq 0) {
+            return 1
+        }
+        if ($RightPre.Count -eq 0) {
+            return -1
+        }
+
+        $SharedCount = [Math]::Min($LeftPre.Count, $RightPre.Count)
+        for ($Index = 0; $Index -lt $SharedCount; $Index++) {
+            $LeftIdentifier = [string]$LeftPre[$Index]
+            $RightIdentifier = [string]$RightPre[$Index]
+            $LeftIsNumeric = $LeftIdentifier -match '^[0-9]+$'
+            $RightIsNumeric = $RightIdentifier -match '^[0-9]+$'
+            if ($LeftIsNumeric -and $RightIsNumeric) {
+                $Comparison = Compare-DevKitSemVerNumber -LeftNumber $LeftIdentifier -RightNumber $RightIdentifier
+            }
+            elseif ($LeftIsNumeric) {
+                $Comparison = -1
+            }
+            elseif ($RightIsNumeric) {
+                $Comparison = 1
+            }
+            else {
+                $Comparison = [string]::CompareOrdinal($LeftIdentifier, $RightIdentifier)
+            }
+            if ($Comparison -ne 0) {
+                return [Math]::Sign($Comparison)
+            }
+        }
+        if ($LeftPre.Count -lt $RightPre.Count) {
+            return -1
+        }
+        if ($LeftPre.Count -gt $RightPre.Count) {
             return 1
         }
         return 0
