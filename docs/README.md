@@ -9,6 +9,7 @@
 | [Private data](PRIVATE-DATA.md) | Users | Private docs, datasets, secrets, collect/prune/restore |
 | [Inventory](INVENTORY.md) | Users and maintainers | Unified private-data inventory, classification, scan/status/verify |
 | [Troubleshooting](TROUBLESHOOTING.md) | Users | Common failures and recovery |
+| [Glossary](GLOSSARY.md) | All | Vocabulary shared across the documents, with evidence |
 
 ## Reading order
 

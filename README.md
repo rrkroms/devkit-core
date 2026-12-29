@@ -190,7 +190,6 @@ devkit-core/
 ├── build/              # generated .rms packages, ignored
 ├── examples/           # example project configs
 ├── docs/               # user documentation
-├── plan/               # internal plans
 └── tests/              # disposable tests
 ```
 
