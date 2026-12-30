@@ -320,13 +320,15 @@ devkit doctor -Path C:\dev\my-project
 It reports the PowerShell version, Git, the engine role, the runtime root and
 payload, file-link and directory-link support, config validity, engine mode,
 engine root and version, schema hints, workspace root, DevKit repository state
-and whether the recorded maintainer path and local report target exist.
+and whether the recorded maintainer path and local report target exist. It also
+warns when a `CONTEXT.md` sits directly under `.devkit/private/` that
+`instructions.context` does not reference.
 
-A missing maintainer path, uncommitted DevKit changes and missing file symlinks
-are warnings. Missing directory links, an incomplete runtime payload, an
-invalid config, an invalid project DevKit repository and a missing workspace
-root are failures. The exit code is `0` when there are no failures and `1` when
-there is at least one failure.
+A missing maintainer path, uncommitted DevKit changes, missing file symlinks
+and an unreferenced private context file are warnings. Missing directory links,
+an incomplete runtime payload, an invalid config, an invalid project DevKit
+repository and a missing workspace root are failures. The exit code is `0` when
+there are no failures and `1` when there is at least one failure.
 
 ## `git`
 
@@ -945,10 +947,19 @@ devkit skills status -Path C:\dev\my-project
 Only `optional` catalog entries can be added. A `mandatory` skill installs
 during `setup` and needs `-Force` to remove it. `status` compares the lock hash
 with installed content and reports `ok`, `missing`, `drift`, `unlocked`,
-`update` or `orphaned`.
+`update` or `orphaned`. `status` shows the resolved release tag for a
+release-tracked skill.
+
+A catalog entry with `"release": "latest-stable"` resolves the highest stable
+SemVer tag of its source at install time; `devkit skills add` re-resolves a
+newer release for an installed release-tracked skill, and `setup` upgrades a
+mandatory release-tracked skill when a newer stable tag exists. A source that
+cannot be reached keeps the installed content and reports a warning; a source
+without stable release tags falls back to the entry's pinned commit SHA.
 
 Installed content lives in `.devkit/skills/<id>/` and is ignored. `lock.json`
-records the source, ref and tree hash; DevKit does not commit it automatically.
+records the source, resolved ref, resolved release tag and tree hash; DevKit
+does not commit it automatically.
 User-managed extension state under `extensions/` is preserved across a
 reinstall.
 

@@ -69,7 +69,7 @@ repository.
 | Always-loaded context | The lean agent prompt every session carries; universal rules in `templates/AGENTS.core.md` plus a router. Procedures stay in generated task context loaded on demand. | The full task-context corpus; conversation memory |  | templates/AGENTS.core.md, docs/ARCHITECTURE.md |
 | Generated task context | Per-agent topic procedures generated into `.devkit/generated/agents/` from templates, routed from the agent definition. | Always-loaded context; product docs |  | docs/ARCHITECTURE.md |
 | project-devkit agent | The generated default agent that owns only the `.devkit` repository and routes tasks to its generated context. | Product coding agents; this repository's maintainer agent |  | templates/agents/project-devkit/AGENT.md |
-| Skill lock | `skills/lock.json`, recording catalogued skills installed from Git at pinned full commit SHAs into `.devkit/skills`. | A floating branch checkout; a skill cache |  | templates/skills/catalog.json, docs/COMMANDS.md |
+| Skill lock | `skills/lock.json`, recording catalogued skills installed from Git into `.devkit/skills` at a pinned full commit SHA or a resolved stable release tag. | A floating branch checkout; a skill cache |  | templates/skills/catalog.json, docs/COMMANDS.md |
 | Sanitized report | A local issue report free of project paths, names, URLs, secrets and file contents; posted to the default issue tracker only with `-Approve` when `gh` is available. | A log file; a debug bundle |  | docs/COMMANDS.md |
 
 ## Algorithms

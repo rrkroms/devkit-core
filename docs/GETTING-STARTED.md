@@ -14,7 +14,8 @@ engine; a project can opt into a portable copy.
 - Git in `PATH`. Git is required for every project, including plain folders,
   because `.devkit/` is always its own Git repository.
 - The ROMS package installer for a system installation.
-- Network access to the pinned skill repository during the first `setup`.
+- Network access to the pinned skill repository during the first `setup`, and
+  on later `setup` runs for skills that track stable release tags.
 - No administrator rights are required for the default setup. DevKit uses a
   directory junction when symbolic links are unavailable.
 
@@ -145,8 +146,9 @@ Ignored content:
 - `.devkit/reports/git.log`
 
 The default agent is `project-devkit`. It owns only the DevKit repository,
-collects private project data and creates reports. Use `project-coder` for
-product source changes.
+collects private project data and creates reports. It is the only agent the
+engine preinstalls; add project coding agents under `.devkit/profile/agents/`
+when you want one.
 
 DevKit never configures a `.devkit` remote and never pushes implicitly. A
 remote you add is respected through the gateway, and an approved
@@ -213,7 +215,8 @@ to that repository's `.git/info/exclude`. The profile should point readers back
 to the workspace root `AGENTS.md` and `WORKSPACE_CONTEXT.md`.
 
 The project DevKit agent must not operate on these repositories. Product Git
-commands belong to the user or to `project-coder`, not to the DevKit gateway.
+commands belong to the user or to a project coding agent added under
+`.devkit/profile/agents/`, not to the DevKit gateway.
 
 ## Superproject
 
@@ -317,7 +320,10 @@ technical specs such as `TASK_LIFECYCLE.md` are not personal task notes. See
 
 `setup` installs every `mandatory` skill in the engine's
 `templates/skills/catalog.json`. Each entry pins a Git source and a full
-40-character commit SHA. Installed content lives in `.devkit/skills/<id>/` and
+40-character commit SHA; an entry with `"release": "latest-stable"` instead
+resolves the highest stable release tag of that source at install time and on
+later `setup` runs, and falls back to the pinned SHA when the source has no
+stable release tag. Installed content lives in `.devkit/skills/<id>/` and
 is ignored by the DevKit repository.
 
 ```powershell
@@ -372,8 +378,8 @@ OpenClaude is disabled by default. Enable it with `-OpenClaude`, or set
 `"tools": { "openclaude": true }` in the config.
 
 Both tools read the same generated `AGENTS.md` and repository profiles. The
-default agent is `project-devkit`; `project-coder` handles product source
-changes. The agent definitions are engine templates; project-specific agents and
+default agent is `project-devkit`, the only agent the engine preinstalls. The
+agent definitions are engine templates; project-specific agents and
 skills can be added under `.devkit/profile/agents/` and
 `.devkit/profile/skills/`. Both generated trees link installed skills and
 project-authored skills. Do not add files directly under `.opencode/` or

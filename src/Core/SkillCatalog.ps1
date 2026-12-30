@@ -30,7 +30,13 @@ try {
     switch ($Action) {
         'check' {
             foreach ($Entry in @($Catalog.skills)) {
-                Write-Host ("OK  {0}  {1}  {2}" -f $Entry.id, $Entry.install, $Entry.ref) -ForegroundColor Green
+                $Release = [string]$Entry.release
+                if ([string]::IsNullOrWhiteSpace($Release)) {
+                    Write-Host ("OK  {0}  {1}  {2}" -f $Entry.id, $Entry.install, $Entry.ref) -ForegroundColor Green
+                }
+                else {
+                    Write-Host ("OK  {0}  {1}  {2}  release={3}" -f $Entry.id, $Entry.install, $Entry.ref, $Release) -ForegroundColor Green
+                }
             }
             Write-Host ("Catalog OK: {0} skill(s)." -f $Catalog.skills.Count) -ForegroundColor Green
         }
@@ -52,6 +58,7 @@ try {
                         path    = [string]$Entry.path
                         ref     = $Ref
                         install = [string]$Entry.install
+                        release = [string]$Entry.release
                     }
                     $Found = $true
                 }

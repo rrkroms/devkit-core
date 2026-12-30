@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- The engine now preinstalls exactly one agent: `project-devkit`, the default
+  DevKit steward. The `project-coder`, `researcher`, `backup-coder` and
+  `documentation-manager` templates were removed (issue #1). `devkit setup`
+  regenerates `.devkit/generated/agents/` with only the shipped agent,
+  `validate` requires only `project-devkit` as the generated OpenCode agent,
+  and projects that want more agents add them under `.devkit/profile/agents/`.
+- `devkit doctor` warns when `CONTEXT.md` sits directly under
+  `.devkit/private/` and `instructions.context` does not reference it, and
+  prints the steps to adopt the file as the project context or remove it. The
+  engine never moves or deletes private data itself.
+- Catalog skills can track stable release tags. A catalog entry with
+  `"release": "latest-stable"` resolves the highest stable SemVer tag
+  (prereleases excluded) from the skill source at install time, records the
+  resolved tag and commit in `skills/lock.json`, and falls back to the entry's
+  pinned commit SHA when the source has no stable release tag. `setup`
+  upgrades mandatory release-tracked skills when a newer stable tag exists and
+  `devkit skills add` re-resolves them; an unreachable source keeps the
+  installed content and reports a warning. Entries without `release` keep
+  exact SHA pinning.
+
 ## 0.4.0-alpha.1
 
 - Prerelease packages now use SemVer 2.0.0 identifiers, starting with

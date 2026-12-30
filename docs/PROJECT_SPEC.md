@@ -42,7 +42,7 @@ non-goals and success criteria. Design and behaviour live in
 | REQ-005 | Private collect, prune and restore move data into `.devkit/private` with live links, hashing and rollback; secret values are never stored. | `docs/PRIVATE-DATA.md`; `Private` suite |
 | REQ-006 | The unified inventory records file/link state and classifies tracking with `scan`, `status`, `verify` and `register`. | `docs/INVENTORY.md`; `Private` suite |
 | REQ-007 | Workspace sync operations are read-only by default and approval-gated for mutations; only explicitly confirmed `rebase` rewrites history. | `docs/COMMANDS.md`; `Sync` suite |
-| REQ-008 | Skills install from a catalogued Git source at pinned full commit SHAs and are recorded in `skills/lock.json`. | `templates/skills/catalog.json`; `Core` suite |
+| REQ-008 | Skills install from a catalogued Git source. Entries pin a full commit SHA, optionally tracking `latest-stable` release tags; the resolved commit, tag and tree hash are recorded in `skills/lock.json`. | `templates/skills/catalog.json`; `Core` suite |
 | REQ-009 | Reports are sanitized locally; posting to the default GitHub target requires `-Approve` and an available, authenticated `gh`. | `docs/COMMANDS.md`; `Reports` suite |
 | REQ-010 | `devkit update` upgrades a portable engine through staging with restore-on-failure, comparing versions by SemVer 2.0.0 precedence. | `CHANGELOG.md`; `Core` suite |
 

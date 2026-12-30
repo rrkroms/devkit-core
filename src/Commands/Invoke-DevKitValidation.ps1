@@ -348,7 +348,7 @@ function Assert-DevKitGeneratedToolContent {
         if ([string](Get-DevKitProperty -Object $OpenCode -Name 'default_agent' -Default '') -ne 'project-devkit') {
             throw "Generated OpenCode config does not select the project-devkit agent."
         }
-        foreach ($RequiredAgent in @('project-devkit', 'project-coder')) {
+        foreach ($RequiredAgent in @('project-devkit')) {
             if (-not (Test-Path -LiteralPath (Join-Path $Tool.GeneratedPath ($Tool.agentDirectory + '/' + $RequiredAgent + '.md')) -PathType Leaf)) {
                 throw "Generated OpenCode $RequiredAgent agent is missing."
             }

@@ -235,6 +235,16 @@ $SkillBareClone = Invoke-TestGit -RepositoryPath $TestRoot -Arguments @('clone',
 if ($SkillBareClone.ExitCode -ne 0) {
     throw "Failed to create the bare skill fixture: $($SkillBareClone.Output -join ' ')"
 }
+$script:SkillBareRootNoTags = Join-Path $TestRoot 'skill-source-notags.git'
+$SkillBareNoTagsClone = Invoke-TestGit -RepositoryPath $TestRoot -Arguments @('clone', '--bare', $script:SkillWorkRoot, $script:SkillBareRootNoTags)
+if ($SkillBareNoTagsClone.ExitCode -ne 0) {
+    throw "Failed to create the tagless skill fixture: $($SkillBareNoTagsClone.Output -join ' ')"
+}
+$null = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('tag', 'v1.0.0')
+$SkillTagPush = Invoke-TestGit -RepositoryPath $script:SkillWorkRoot -Arguments @('push', $script:SkillBareRoot, 'refs/tags/v1.0.0')
+if ($SkillTagPush.ExitCode -ne 0) {
+    throw "Failed to publish the skill fixture tag: $($SkillTagPush.Output -join ' ')"
+}
 $script:SkillCatalogPath = Join-Path $script:RuntimeRoot 'templates/skills/catalog.json'
 $SkillCatalog = [pscustomobject]@{
     schema = 1
@@ -252,6 +262,30 @@ $SkillCatalog = [pscustomobject]@{
             path    = $script:OptionalSkillId
             ref     = $script:SkillRef
             install = 'optional'
+        },
+        [pscustomobject]@{
+            id      = 'release-skill'
+            source  = $script:SkillBareRoot
+            path    = 'fixture-skill'
+            ref     = $script:SkillRef
+            install = 'optional'
+            release = 'latest-stable'
+        },
+        [pscustomobject]@{
+            id      = 'release-fallback'
+            source  = $script:SkillBareRootNoTags
+            path    = 'fixture-skill'
+            ref     = $script:SkillRef
+            install = 'optional'
+            release = 'latest-stable'
+        },
+        [pscustomobject]@{
+            id      = 'release-mandatory'
+            source  = $script:SkillBareRoot
+            path    = 'fixture-skill'
+            ref     = $script:SkillRef
+            install = 'mandatory'
+            release = 'latest-stable'
         }
     )
 }

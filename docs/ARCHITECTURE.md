@@ -505,16 +505,16 @@ gateway after approval; credentials stay outside DevKit.
 
 ## Agents, skills and reports
 
-Engine templates provide two primary roles:
+Engine templates provide one preinstalled primary role:
 
 - `project-devkit` is the default agent. It edits only `.devkit/**`, operates
   the DevKit Git gateway, installs or removes skills, updates portable engines,
   collects private data and creates reports. Its shell permissions deny
   everything except the DevKit CLI and the Git gateway. It is always primary,
   never a subagent.
-- `project-coder` handles product source changes.
 
-Both DevKit agents are configured as primary agents. `project-devkit` applies
+`project-devkit` is the only preinstalled agent. Projects that want a coding
+agent add one under `.devkit/profile/agents/`. `project-devkit` applies
 the configured `git.mode` to `devkit update` and `devkit skills`; `-Approve`
 stays scoped to `private`, non-paired sync adoption, approved scoped sync
 reset/uncommit, approved sync branch actions, `report send remote` and the Git
@@ -526,10 +526,16 @@ router in its always-loaded prompt. Git, private-data, inventory, sync, report
 and setup procedures are generated task context and are loaded on demand. The `Static`
 suite enforces the prompt size budget and router completeness.
 
-Skills come from Git sources pinned to full 40-character commit SHAs. Installed
-content lives in `.devkit/skills/<id>/`; `lock.json` records the source, ref and
-tree hash. The hash excludes user-managed extension data, so installing an
-extension does not register as drift.
+Skills come from Git sources. A catalog entry pins a full 40-character commit
+SHA and optionally sets `"release": "latest-stable"`. A release-tracked entry
+resolves the highest stable SemVer tag (`v1.2.3`; prereleases excluded) from
+the source at install time and during later `setup` runs, and falls back to the
+pinned SHA when the source has no stable release tag. Installed content lives
+in `.devkit/skills/<id>/`; `lock.json` records the source, resolved ref,
+resolved tag and tree hash. The hash excludes user-managed extension data, so
+installing an extension does not register as drift. When the source cannot be
+reached for a release check, the installed content is kept and the check is
+reported as a warning.
 
 Reports are created locally in `.devkit/reports/` with `devkit report`.
 They contain schema, kind, timestamp, engine version, command token, exit code,

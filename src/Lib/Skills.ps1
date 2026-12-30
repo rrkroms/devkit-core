@@ -110,6 +110,16 @@ function ConvertTo-DevKitSkillEntry {
         }
     }
 
+    $Release = ([string](Get-DevKitProperty -Object $Entry -Name 'release' -Default '')).Trim()
+    if ($Release -notin @('', 'latest-stable')) {
+        throw "$Context skill '$Id' has invalid release '$Release'. Use 'latest-stable' or omit the field."
+    }
+
+    $Tag = ([string](Get-DevKitProperty -Object $Entry -Name 'tag' -Default '')).Trim()
+    if (-not [string]::IsNullOrEmpty($Tag) -and $Tag -notmatch '^[A-Za-z0-9][A-Za-z0-9.+-]*$') {
+        throw "$Context skill '$Id' has an invalid release tag '$Tag'."
+    }
+
     $Sha256 = ''
     if ($RequireHash) {
         $Sha256 = [string](Get-DevKitProperty -Object $Entry -Name 'sha256' -Default '')
@@ -124,6 +134,8 @@ function ConvertTo-DevKitSkillEntry {
         path    = $PathValue
         ref     = $Ref
         install = $Install
+        release = $Release
+        tag     = $Tag
         sha256  = $Sha256
     }
 }
@@ -184,6 +196,7 @@ function Write-DevKitSkillCatalog {
             path    = [string]$Entry.path
             ref     = [string]$Entry.ref
             install = [string]$Entry.install
+            release = [string]$Entry.release
         }
     }
 
@@ -266,6 +279,7 @@ function Write-DevKitSkillLock {
             source = [string]$Entry.source
             path   = [string]$Entry.path
             ref    = [string]$Entry.ref
+            tag    = [string]$Entry.tag
             sha256 = [string]$Entry.sha256
         }
     }
@@ -530,6 +544,115 @@ function Merge-DevKitSkillExtensionState {
     }
 }
 
+function Get-DevKitStableReleaseTag {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Lines
+    )
+
+    # git ls-remote --tags emits '<sha><TAB>refs/tags/<name>' with an optional
+    # peeled '<sha><TAB>refs/tags/<name>^{}' line for annotated tags. Only
+    # stable SemVer tags (no prerelease, no build metadata) are release
+    # candidates; prereleases and every other ref are ignored.
+    $Candidates = @{}
+    foreach ($Line in @($Lines)) {
+        $Text = ([string]$Line).TrimEnd()
+        if ([string]::IsNullOrWhiteSpace($Text)) {
+            continue
+        }
+        $Parts = $Text -split "`t", 2
+        if ($Parts.Count -ne 2) {
+            continue
+        }
+        $Sha = ([string]$Parts[0]).Trim()
+        $RefName = ([string]$Parts[1]).Trim()
+        if ($Sha -notmatch '^[0-9a-f]{40}$' -and $Sha -notmatch '^[0-9a-f]{64}$') {
+            continue
+        }
+        $Peeled = $false
+        if ($RefName.EndsWith('^{}')) {
+            $Peeled = $true
+            $RefName = $RefName.Substring(0, $RefName.Length - 3)
+        }
+        if ($RefName -notmatch '^refs/tags/(?<tag>v?[0-9]+\.[0-9]+\.[0-9]+)$') {
+            continue
+        }
+        $Tag = $Matches['tag']
+        if (-not $Peeled -and $Candidates.ContainsKey($Tag)) {
+            continue
+        }
+        $Candidates[$Tag] = $Sha
+    }
+
+    $BestTag = $null
+    $BestVersion = $null
+    foreach ($Tag in @($Candidates.Keys | Sort-Object)) {
+        $VersionText = $Tag -replace '^[vV]', ''
+        if ($null -eq $BestTag) {
+            $BestTag = $Tag
+            $BestVersion = $VersionText
+            continue
+        }
+        if ((Compare-DevKitVersion -Left $VersionText -Right $BestVersion) -gt 0) {
+            $BestTag = $Tag
+            $BestVersion = $VersionText
+        }
+    }
+
+    if ($null -eq $BestTag) {
+        return $null
+    }
+    return [pscustomobject]@{
+        tag = $BestTag
+        sha = $Candidates[$BestTag]
+    }
+}
+
+function Get-DevKitSkillReleaseTarget {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [Parameter(Mandatory = $true)][string]$Id,
+        [Parameter(Mandatory = $true)][string]$WorkingDirectory
+    )
+
+    $Remote = Invoke-DevKitScopedGit `
+        -RepositoryPath $WorkingDirectory `
+        -Arguments @('ls-remote', '--tags', $Source)
+    if ($Remote.ExitCode -ne 0) {
+        throw "Could not list tags for skill '$Id' from '$Source'. Git exited with code $($Remote.ExitCode): $($Remote.Output -join ' ')"
+    }
+    return Get-DevKitStableReleaseTag -Lines $Remote.Output
+}
+
+function Test-DevKitSkillReleaseRefresh {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)]$Entry,
+        [Parameter(Mandatory = $true)]$LockEntry
+    )
+
+    try {
+        $ReleaseTarget = Get-DevKitSkillReleaseTarget `
+            -Source ([string]$Entry.source) `
+            -Id ([string]$Entry.id) `
+            -WorkingDirectory $ProjectRoot
+    }
+    catch {
+        Write-Host ("WARN Could not check releases for skill '{0}': {1}" -f $Entry.id, $_.Exception.Message) -ForegroundColor Yellow
+        return $false
+    }
+    if ($null -eq $ReleaseTarget) {
+        return $false
+    }
+    if ([string]$ReleaseTarget.tag -eq [string]$LockEntry.tag -and
+        [string]$ReleaseTarget.sha -eq [string]$LockEntry.ref) {
+        return $false
+    }
+    return $true
+}
+
 function Get-DevKitSkillClone {
     [CmdletBinding()]
     param(
@@ -586,17 +709,30 @@ function Install-DevKitSkill {
     $TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('devkit-skill-' + $Token)
 
     try {
+        $Ref = [string]$Entry.ref
+        $Tag = ''
+        if ([string]$Entry.release -eq 'latest-stable') {
+            $ReleaseTarget = Get-DevKitSkillReleaseTarget `
+                -Source ([string]$Entry.source) `
+                -Id ([string]$Entry.id) `
+                -WorkingDirectory $ProjectRoot
+            if ($null -ne $ReleaseTarget) {
+                $Ref = [string]$ReleaseTarget.sha
+                $Tag = [string]$ReleaseTarget.tag
+            }
+        }
+
         New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null
         $ClonePath = Join-Path $TempRoot 'repo'
         $null = Get-DevKitSkillClone `
             -Source $Entry.source `
-            -Ref $Entry.ref `
+            -Ref $Ref `
             -Destination $ClonePath `
             -Id $Entry.id
 
         $SourcePath = Join-Path $ClonePath ($Entry.path -replace '/', [System.IO.Path]::DirectorySeparatorChar)
         if (-not (Test-Path -LiteralPath $SourcePath -PathType Container)) {
-            throw "Skill '$($Entry.id)' path '$($Entry.path)' was not found at ref '$($Entry.ref)'."
+            throw "Skill '$($Entry.id)' path '$($Entry.path)' was not found at ref '$Ref'."
         }
         if (-not (Test-Path -LiteralPath (Join-Path $SourcePath 'SKILL.md') -PathType Leaf)) {
             throw "Skill '$($Entry.id)' path '$($Entry.path)' does not contain SKILL.md."
@@ -644,7 +780,8 @@ function Install-DevKitSkill {
             id     = [string]$Entry.id
             source = [string]$Entry.source
             path   = [string]$Entry.path
-            ref    = [string]$Entry.ref
+            ref    = $Ref
+            tag    = $Tag
             sha256 = $TreeHash
         }
         $null = Set-DevKitSkillLockEntry -ProjectRoot $ProjectRoot -Entry $LockEntry
@@ -653,7 +790,8 @@ function Install-DevKitSkill {
         return [pscustomobject]@{
             id     = [string]$Entry.id
             path   = $InstallPath
-            ref    = [string]$Entry.ref
+            ref    = $Ref
+            tag    = $Tag
             sha256 = $TreeHash
         }
     }
@@ -694,13 +832,22 @@ function Get-DevKitSkillStateEntry {
             if ($TreeHash -ne $LockEntry.sha256) {
                 $State = 'drift'
             }
-            elseif ($LockEntry.ref -ne $Entry.ref -or
-                $LockEntry.source -ne $Entry.source -or
-                $LockEntry.path -ne $Entry.path) {
-                $State = 'update'
-            }
             else {
-                $State = 'ok'
+                # A release-tracked install resolved a tag, so the lock ref is
+                # the released commit, not the catalog fallback ref. Compare
+                # the fallback ref only when no release tag was resolved.
+                $ReleaseResolved = ([string]$Entry.release -eq 'latest-stable') -and
+                    (-not [string]::IsNullOrEmpty([string]$LockEntry.tag))
+                if ($LockEntry.source -ne $Entry.source -or
+                    $LockEntry.path -ne $Entry.path) {
+                    $State = 'update'
+                }
+                elseif (-not $ReleaseResolved -and [string]$LockEntry.ref -ne [string]$Entry.ref) {
+                    $State = 'update'
+                }
+                else {
+                    $State = 'ok'
+                }
             }
         }
     }
@@ -710,6 +857,7 @@ function Get-DevKitSkillStateEntry {
         install   = [string]$Entry.install
         ref       = [string]$Entry.ref
         lockRef   = if ($null -eq $LockEntry) { '' } else { [string]$LockEntry.ref }
+        lockTag   = if ($null -eq $LockEntry) { '' } else { [string]$LockEntry.tag }
         installed = $Installed
         state     = $State
         path      = $InstallPath
@@ -768,6 +916,16 @@ function Install-DevKitMandatorySkills {
         }
         $State = Get-DevKitSkillStateEntry -ProjectRoot $ProjectRoot -Entry $Entry -Lock $Lock
         if ($State.state -eq 'ok') {
+            if ([string]$Entry.release -eq 'latest-stable') {
+                $LockEntry = Get-DevKitSkillLockEntry -Lock $Lock -Id ([string]$Entry.id)
+                if ($null -ne $LockEntry -and
+                    (Test-DevKitSkillReleaseRefresh -ProjectRoot $ProjectRoot -Entry $Entry -LockEntry $LockEntry)) {
+                    $null = Install-DevKitSkill -ProjectRoot $ProjectRoot -Entry $Entry
+                    $Installed++
+                    $Lock = Read-DevKitSkillLock -ProjectRoot $ProjectRoot
+                    continue
+                }
+            }
             $Skipped++
             continue
         }

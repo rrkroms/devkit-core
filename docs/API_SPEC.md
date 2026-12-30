@@ -30,7 +30,7 @@ reference; this file is the single summary of what is public.
 | `devkit private` | collect / prune / restore lifecycle actions | Moves sources into `.devkit/private` with live links, hashing and rollback (evidence: `docs/PRIVATE-DATA.md`) |
 | `devkit git` | scoped gateway actions | The only path for `.devkit` Git operations, with `manual`/`ask`/`auto` policy modes (evidence: `docs/ARCHITECTURE.md`) |
 | `devkit sync` | `-SyncAction status/commit/branch/merge/cherry-pick/fetch/pull/push/rebase`, `-ProductRemote`, `-DevkitRemote`, `-ChildRemote`, `-ChildCommit <id>=<sha>`, `-ConfirmHistoryRewrite` | Read-only status by default; approval-gated workspace operations; only confirmed rebase rewrites history (evidence: `docs/COMMANDS.md`) |
-| `devkit skills` | catalog actions | Installs catalogued skills at pinned commit SHAs into `.devkit/skills` (evidence: `templates/skills/catalog.json`, `docs/COMMANDS.md`) |
+| `devkit skills` | catalog actions | Installs catalogued skills at pinned commit SHAs or resolved stable release tags into `.devkit/skills` (evidence: `templates/skills/catalog.json`, `docs/COMMANDS.md`) |
 | `devkit update` | portable projects | Stages, activates and validates a new engine, restoring the previous one on failure (evidence: `CHANGELOG.md`) |
 | `devkit report` | local preparation; `-SendTarget`, `-Approve` | Writes a sanitized `.issue.md`; posts to the default GitHub target only with `-Approve` and available `gh` (evidence: `docs/COMMANDS.md`) |
 | `devkit version` | — | Prints the engine version (evidence: `README.md`) |

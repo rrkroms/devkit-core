@@ -528,8 +528,11 @@ Mandatory skill 'project-docs-manager' is not ready (drift). Run devkit setup.
 
 Run `devkit setup` to reinstall it from the pinned Git source. The first install
 needs network access to the source recorded in `templates/skills/catalog.json`.
-Use `devkit skills status` to see `ok`, `missing`, `drift`, `unlocked`, `update`
-or `orphaned` state.
+A release-tracked entry (`"release": "latest-stable"`) also checks that source
+during later `setup` runs to pick up a newer stable tag; when the source cannot
+be reached, the installed content is kept and the check is reported as a
+warning. Use `devkit skills status` to see `ok`, `missing`, `drift`, `unlocked`,
+`update` or `orphaned` state.
 
 Do not edit `.devkit/skills/<id>/` by hand; it is reproducible and ignored. Keep
 local additions under `extensions/` inside the skill, which is preserved across
@@ -796,3 +799,14 @@ A missing maintainer path and missing file symlinks are warnings. A default
 remote report without `gh` becomes prepare-only, and a local report send has no
 inbox. Install and authenticate `gh`, or set `maintainer.coreRepository`, and
 run `setup`.
+
+## Doctor warns about a private context file
+
+`doctor` warns when `CONTEXT.md` sits directly under `.devkit/private/` and
+`instructions.context` in `.devkit/config.json` does not reference it. The file
+is usually data migrated from an older governance folder; the engine never
+writes a context file at that path and never moves private data itself. Either
+move the file to `.devkit/private/context/CONTEXT.md`, point
+`instructions.context` at it and run `devkit setup`, or delete or archive the
+file when it is stale. With private docs enabled, `init` writes the context to
+`.devkit/private/context/CONTEXT.md` by default; see `docs/PRIVATE-DATA.md`.

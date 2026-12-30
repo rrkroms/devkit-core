@@ -175,6 +175,16 @@ function Get-DevKitDoctor {
                     $Warnings += $Message
                     Write-Host "WARN $Message" -ForegroundColor Yellow
                 }
+
+                $StrayContextPath = Join-Path $ProjectRoot '.devkit/private/CONTEXT.md'
+                if (Test-Path -LiteralPath $StrayContextPath -PathType Leaf) {
+                    $ConfiguredContext = Get-DevKitContextPath -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Config $Config
+                    if (-not (Test-DevKitSamePath -FirstPath $ConfiguredContext -SecondPath $StrayContextPath)) {
+                        $Message = 'Found .devkit/private/CONTEXT.md, which instructions.context does not use. DevKit never moves private data itself: move the file to .devkit/private/context/CONTEXT.md, point instructions.context in .devkit/config.json at it and run devkit setup, or delete or archive the file when it is stale migration data.'
+                        $Warnings += $Message
+                        Write-Host "WARN $Message" -ForegroundColor Yellow
+                    }
+                }
             }
             catch {
                 $Failures += $_.Exception.Message

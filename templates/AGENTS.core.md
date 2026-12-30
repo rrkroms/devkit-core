@@ -68,7 +68,8 @@ with `devkit setup`; do not edit it directly.
   releases.
 - `.devkit/` is its own Git repository. It is excluded from the parent project
   and is never a submodule. `.devkit` work belongs to `project-devkit`; product
-  source work belongs to `project-coder`.
+  source work belongs to the user or to a project coding agent added under
+  `.devkit/profile/agents/`.
 - Use the DevKit CLI and the DevKit Git gateway only. If a permission check
   blocks a command, ask the user; never bypass it with an alias, full path,
   interpreter, `cmd /c`, `powershell -Command` or another tool.

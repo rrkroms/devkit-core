@@ -28,58 +28,58 @@ permissions:
     effect: allow
   - action: shell
     resource: "git commit *"
-    effect: deny
+    effect: allow
   - action: shell
     resource: "git commit"
-    effect: deny
+    effect: allow
   - action: shell
     resource: "git push *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git push"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git tag *"
-    effect: deny
+    effect: allow
   - action: shell
     resource: "git tag"
-    effect: deny
+    effect: allow
   - action: shell
     resource: "git reset *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git clean *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git rebase *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git merge *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git checkout *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git switch *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git restore *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git cherry-pick *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git revert *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git submodule *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git config *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git remote *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "pwsh *Test-DevKitCore.ps1*"
     effect: allow
@@ -109,7 +109,7 @@ permissions:
     effect: allow
   - action: subagent
     resource: "*"
-    effect: deny
+    effect: ask
   - action: skill
     resource: "*"
     effect: allow

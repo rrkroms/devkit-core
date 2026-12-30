@@ -41,7 +41,11 @@ function Invoke-DevKitSkills {
             Write-Host ('  {0,-8} {1,-28} {2}' -f 'STATE', 'ID', 'REF')
             $Problems = 0
             foreach ($State in $States) {
-                Write-Host ('  {0,-8} {1,-28} {2}' -f $State.state, $State.id, $State.lockRef)
+                $RefText = [string]$State.lockRef
+                if (-not [string]::IsNullOrEmpty([string]$State.lockTag)) {
+                    $RefText = ('{0} (release {1})' -f $State.lockRef, $State.lockTag)
+                }
+                Write-Host ('  {0,-8} {1,-28} {2}' -f $State.state, $State.id, $RefText)
                 if ($State.state -ne 'ok' -and $State.state -ne 'missing') {
                     $Problems++
                 }
@@ -76,7 +80,18 @@ function Invoke-DevKitSkills {
             $Lock = Read-DevKitSkillLock -ProjectRoot $ProjectRoot -AllowMissing
             $State = Get-DevKitSkillStateEntry -ProjectRoot $ProjectRoot -Entry $Entry -Lock $Lock
             if ($State.state -eq 'ok') {
-                Write-Host "Skill '$Id' is already installed." -ForegroundColor Green
+                $Refreshed = $false
+                if ([string]$Entry.release -eq 'latest-stable') {
+                    $LockEntry = Get-DevKitSkillLockEntry -Lock $Lock -Id $Id
+                    if ($null -ne $LockEntry -and
+                        (Test-DevKitSkillReleaseRefresh -ProjectRoot $ProjectRoot -Entry $Entry -LockEntry $LockEntry)) {
+                        $null = Install-DevKitSkill -ProjectRoot $ProjectRoot -Entry $Entry
+                        $Refreshed = $true
+                    }
+                }
+                if (-not $Refreshed) {
+                    Write-Host "Skill '$Id' is already installed." -ForegroundColor Green
+                }
                 return
             }
             $null = Install-DevKitSkill -ProjectRoot $ProjectRoot -Entry $Entry

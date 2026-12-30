@@ -2,23 +2,10 @@
   "agentModels": {
     "devkit-primary": {
       "model": "provider/primary-model"
-    },
-    "devkit-backup": {
-      "model": "provider/backup-model"
-    },
-    "devkit-research": {
-      "model": "provider/research-model"
-    },
-    "devkit-docs": {
-      "model": "provider/docs-model"
     }
   },
   "agentRouting": {
     "default": "devkit-primary",
-    "project-devkit": "devkit-primary",
-    "project-coder": "devkit-primary",
-    "backup-coder": "devkit-backup",
-    "researcher": "devkit-research",
-    "documentation-manager": "devkit-docs"
+    "project-devkit": "devkit-primary"
   }
 }
